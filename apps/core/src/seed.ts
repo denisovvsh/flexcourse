@@ -86,7 +86,10 @@ async function ensureCourse(
   extra: { pace: unknown; paceText: string; refundMethod: string; vatCode: number; isDemo: boolean; chatId?: string },
 ) {
   const found = await db.query.courses.findFirst({ where: and(eq(courses.sellerId, sellerId), eq(courses.code, data.code)) });
-  if (found) return found.id;
+  if (found) {
+    if (found.isDemo !== extra.isDemo) await db.update(courses).set({ isDemo: extra.isDemo }).where(eq(courses.id, found.id));
+    return found.id;
+  }
   const pace = parsePace(extra.pace);
   const [course] = await db
     .insert(courses)
@@ -146,7 +149,7 @@ async function main() {
     paceText: school.policies.pace.source_text,
     refundMethod: school.policies.refund.policy_expected.method,
     vatCode: school.seller.vat_code ?? 1,
-    isDemo: true,
+    isDemo: false,
     chatId: config.SEED_SCHOOL_CHAT_ID,
   });
   const { note: _note, ...simPolicy } = sim.sim_policy;
@@ -173,7 +176,7 @@ async function main() {
     paceText: tutor.policies.pace.source_text,
     refundMethod: tutor.policies.refund.policy_expected.method,
     vatCode: tutor.seller.vat_code ?? 1,
-    isDemo: true,
+    isDemo: false,
   });
 
   console.log("seed готов: аккаунт, школа (курс и демо-поток), репетитор.");

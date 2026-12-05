@@ -18,8 +18,13 @@ export async function markUpdate(sellerId: string, updateId: number): Promise<bo
   return rows.length > 0;
 }
 
+/** Курсы для витрины бота. Демо-поток машины времени открывается только ссылкой c_<код> или сценарием. */
 async function sellerCourses(sellerId: string) {
-  return db.select().from(courses).where(eq(courses.sellerId, sellerId)).orderBy(asc(courses.createdAt));
+  return db
+    .select()
+    .from(courses)
+    .where(and(eq(courses.sellerId, sellerId), eq(courses.isDemo, false)))
+    .orderBy(asc(courses.createdAt));
 }
 
 async function introduceCourse(seller: SellerRow, client: ClientRow, courseId: string): Promise<void> {

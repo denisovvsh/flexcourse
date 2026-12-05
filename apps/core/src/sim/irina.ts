@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { and, asc, eq, gt, inArray, max } from "drizzle-orm";
-import { clients, enrollments, events, plans, sellers, simRuns } from "@flexcourse/db";
+import { clients, conversations, enrollments, events, plans, sellers, simRuns } from "@flexcourse/db";
 import { formatRub } from "@flexcourse/shared";
 import { InlineKeyboard, sendToClient } from "../bot/send.js";
 import { pauseClock, resumeClock, setClock, virtualNow } from "../clock.js";
@@ -11,7 +11,7 @@ import { buildReceipt, parsePayment } from "../mcp/payments.js";
 import { logStep, newStepId } from "../mcplog.js";
 import { getSeller, mcpFor, type SellerRow } from "../sellers.js";
 import { markLessonOpened } from "../domain/access.js";
-import { ensureEnrollment, loadCourse, type ClientRow } from "../domain/context.js";
+import { conversationOf, ensureEnrollment, loadCourse, setConversationState, type ClientRow } from "../domain/context.js";
 import { activatePlan, createDraft } from "../domain/plans.js";
 import { executePayment } from "../domain/payments.js";
 import { nextPayableItem } from "../agent/gate.js";
@@ -164,6 +164,9 @@ export async function startRun(seller: SellerRow, courseId: string, speed?: numb
   const clock = setClock(new Date(start.getTime() - 60_000), speed ?? scenario.clock.default_speed, true);
   await setSellerClock(seller.id, clock);
   const freshSeller = (await getSeller(seller.id))!;
+  await conversationOf(client);
+  await setConversationState(client.id, { courseId, awaiting: null, refundQuote: null });
+  await db.update(conversations).set({ handoff: false }).where(eq(conversations.clientId, client.id));
   const enrollment = await ensureEnrollment(freshSeller, client, bundle.course);
   if (auto) await db.update(enrollments).set({ chargeMode: "auto", paymentMethodId: fixtures!.pmOk }).where(eq(enrollments.id, enrollment.id));
   const stepId = newStepId();
