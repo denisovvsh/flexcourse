@@ -71,7 +71,7 @@ docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml --profile seed run --rm seed
 ```
 
-Caddy отдаёт кабинет и проксирует `/api` и `/tg` в `core`; Postgres и `core` наружу не открыты. Сертификат берётся из `ssl/` (в git не попадает).
+Стенд живёт на общем сервере за `nodeservice-nginx`: nginx держит 80/443, терминирует TLS для `flexcourse.ru` и проксирует на `flexcourse-caddy:80` через внешнюю сеть `shared_network` (блок flexcourse в `nodeservice/nginx/nginx.conf`). Caddy порты на хост не публикует, отдаёт кабинет и проксирует `/api` и `/tg` в `core`. В `shared_network` входит только Caddy; Postgres, `core` и `worker` остаются во внутренней сети проекта. Сертификат flexcourse кладётся в общую папку сертификатов nginx (`../ssl` рядом с репозиторием nodeservice) как `www.flexcourse.ru.crt` и `www.flexcourse.ru.key`.
 
 Базу смотреть через Adminer: он слушает только `127.0.0.1:8080` сервера. С ноутбука: `ssh -L 8080:127.0.0.1:8080 <сервер>`, затем http://127.0.0.1:8080 — система PostgreSQL, сервер `postgres`, пользователь, пароль и база из `POSTGRES_*`. Локально, когда Postgres запущен с `--network host`: `docker run --rm --network host -e ADMINER_DEFAULT_SERVER=127.0.0.1 adminer:4`.
 

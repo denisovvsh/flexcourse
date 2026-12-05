@@ -94,23 +94,24 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.caddy
-    env_file: ../.env
-    ports:
-      - "80:80"
-      - "443:443"
+    # Порты на хост не публикуются: 80 и 443 держит nodeservice-nginx и проксирует
+    # flexcourse.ru на flexcourse-caddy:80 через общую сеть shared_network.
     volumes:
       - caddy_data:/data
       - caddy_config:/config
-      - ../ssl:/etc/caddy/ssl:ro
     depends_on:
       core:
         condition: service_healthy
     restart: unless-stopped
     logging: *logging
-    networks: [internal]
+    networks: [internal, shared_network]
 
 networks:
   internal: {}
+  # Внешняя сеть reverse-proxy сервера (создана nodeservice: docker network create shared_network).
+  # В неё входит только caddy; база, core и worker остаются во внутренней сети.
+  shared_network:
+    external: true
 
 volumes:
   pgdata: {}

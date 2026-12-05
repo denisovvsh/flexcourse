@@ -1,8 +1,14 @@
-{$SITE_DOMAIN} {
-	encode gzip
+# Caddy работает за nodeservice-nginx: TLS и домен flexcourse.ru на nginx,
+# сюда приходит HTTP из общей сети shared_network.
+{
+	auto_https off
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
 
-	# Сертификат из ssl/ (смонтирован только на чтение). Для автоматического выпуска удалите строку tls.
-	tls /etc/caddy/ssl/certificate.crt /etc/caddy/ssl/certificate.key
+:80 {
+	encode gzip
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
