@@ -149,6 +149,33 @@ export async function accessOf(enrollment: EnrollmentRow | null | undefined, bun
 /** Остаток к оплате по пункту графика: часть могли внести покупкой уроков. */
 export const dueKop = (item: Pick<ItemRow, "amountKop" | "paidKop">) => item.amountKop - item.paidKop;
 
+const PAYABLE_AHEAD = ["scheduled", "notified", "failed", "rescue", "unpaid"];
+
+/**
+ * Оплата вперёд целыми частями без смены графика: ближайший платёж плюс следующие подряд. Излишек сверх ближайшего
+ * платежа handleSucceeded раскладывает на следующие пункты, поэтому их не спишут второй раз.
+ */
+export function aheadOffers(items: ItemRow[], next: ItemRow): { amountKop: number; modules: number[] }[] {
+  const following = items.filter((item) => item.seq > next.seq).sort((a, b) => a.seq - b.seq);
+  const offers: { amountKop: number; modules: number[] }[] = [];
+  let amountKop = dueKop(next);
+  const modules = [...next.modulePositions];
+  for (const item of following) {
+    if (!PAYABLE_AHEAD.includes(item.status)) break;
+    amountKop += dueKop(item);
+    modules.push(...item.modulePositions);
+    offers.push({ amountKop, modules: [...modules] });
+  }
+  return offers;
+}
+
+export function modulesLabel(modules: number[]): string {
+  const sorted = [...modules].sort((a, b) => a - b);
+  if (sorted.length === 1) return `модуль ${sorted[0]}`;
+  const contiguous = sorted.every((value, index) => index === 0 || value === sorted[index - 1]! + 1);
+  return contiguous ? `модули ${sorted[0]}–${sorted.at(-1)}` : `модули ${sorted.join(", ")}`;
+}
+
 export async function itemsByIds(ids: string[]): Promise<ItemRow[]> {
   if (!ids.length) return [];
   return db.select().from(scheduleItems).where(inArray(scheduleItems.id, ids));

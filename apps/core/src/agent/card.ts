@@ -3,7 +3,7 @@ import { approvals, lessonProgress, payments, plans, rescueCases } from "@flexco
 import { formatRub, lessonOffers, lessonsLabel, type PacePolicy } from "@flexcourse/shared";
 import { db } from "../db.js";
 import type { SellerRow } from "../sellers.js";
-import { accessOf, currentPlan, dueKop, type CourseBundle, type EnrollmentRow } from "../domain/context.js";
+import { accessOf, aheadOffers, currentPlan, dueKop, modulesLabel, type CourseBundle, type EnrollmentRow } from "../domain/context.js";
 
 export function paceSummary(pace: PacePolicy): string {
   return [
@@ -49,6 +49,7 @@ export async function stateCard(seller: SellerRow, bundle: CourseBundle, enrollm
     next && enrollment.consentStepId && current !== null && next.modulePositions.includes(current)
       ? lessonOffers(access).filter((offer) => offer.amountKop < dueKop(next))
       : [];
+  const ahead = active && next && enrollment.consentStepId && next.status !== "charging" ? aheadOffers(active.items, next) : [];
   const freeTitles = bundle.lessons.filter((lesson) => access.freeLessons.includes(lesson.position)).map((lesson) => `Урок ${lesson.position}. ${lesson.title}`);
   return {
     today,
@@ -79,6 +80,7 @@ export async function stateCard(seller: SellerRow, bundle: CourseBundle, enrollm
       free_available: freeTitles,
       buy_now: offers.map((offer) => ({ what: lessonsLabel(offer.lessons), amount: formatRub(offer.amountKop), amount_value: (offer.amountKop / 100).toFixed(2) })),
     },
+    pay_ahead: ahead.map((offer) => ({ what: `${modulesLabel(offer.modules)} целиком`, amount: formatRub(offer.amountKop), amount_value: (offer.amountKop / 100).toFixed(2) })),
     plan: plan
       ? {
           version: plan.plan.version,

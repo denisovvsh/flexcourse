@@ -362,6 +362,32 @@ describe("график по умолчанию и оплата по урокам
     expect(await db.select().from(rescueCases)).toHaveLength(0);
   });
 
+  it("оплата вперёд двух частей: висит ссылка за урок, клиент платит 18 000 за модули 1–2 без нового согласия", async () => {
+    const { ctx, fake, bundle } = await activeEnrollment();
+    const { stateCard } = await import("./agent/card.js");
+    const card = await stateCard(ctx().seller, bundle, ctx().enrollment, ctx().today);
+    expect((card.pay_ahead as { what: string; amount_value: string }[]).map((offer) => [offer.what, offer.amount_value])).toEqual([
+      ["модули 1–2 целиком", "18000.00"],
+      ["модули 1–3 целиком", "27000.00"],
+      ["модули 1–4 целиком", "36000.00"],
+    ]);
+    expect(await gateCreatePayment(ctx(), { amount: { value: "3000.00", currency: "RUB" } }, "model")).toMatchObject({ ok: true, lessons: [1] });
+    expect(await gateCreatePayment(ctx(), { amount: { value: "15000.00", currency: "RUB" } }, "model")).toMatchObject({ ok: false });
+
+    const two = await gateCreatePayment(ctx(), { amount: { value: "18000.00", currency: "RUB" } }, "model");
+    expect(two).toMatchObject({ ok: true, amount: "18 000 ₽", modules: [1, 2] });
+    expect((await db.query.payments.findFirst({ where: eq(payments.amountKop, 300_000) }))!.status).toBe("replaced");
+    const payment = (await db.query.payments.findFirst({ where: eq(payments.amountKop, 1_800_000) }))!;
+    const receipt = (fake!.calls.filter((call) => call.name === "create_payment").at(-1)!.args as { receipt?: { items: { description: string; amount: { value: string } }[] } }).receipt;
+    expect(receipt?.items.map((item) => item.amount.value)).toEqual(["9000.00", "9000.00"]);
+
+    fake!.pay(payment.ykId!, "succeeded");
+    await pollPayment(payment);
+    const items = await db.select().from(scheduleItems).orderBy(scheduleItems.seq);
+    expect(items.map((item) => [item.status, item.paidKop])).toEqual([["paid", 900_000], ["paid", 900_000], ["scheduled", 0], ["scheduled", 0]]);
+    expect((await db.query.enrollments.findFirst())!.status).toBe("active");
+  });
+
   it("заменённая ссылка истекла: платёж закрывается молча, без спасения и сообщения клиенту", async () => {
     const { ctx, fake } = await activeEnrollment();
     const { rescueCases } = await import("@flexcourse/db");

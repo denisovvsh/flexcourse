@@ -22,10 +22,12 @@ import { logStep, newStepId } from "../mcplog.js";
 import { mcpFor, type SellerRow } from "../sellers.js";
 import {
   accessOf,
+  aheadOffers,
   conversationOf,
   creditOf,
   currentPlan,
   dueKop,
+  modulesLabel,
   type Access,
   type ClientRow,
   type CourseBundle,
@@ -74,6 +76,7 @@ export async function nextPayableItem(enrollment: EnrollmentRow): Promise<ItemRo
 }
 
 export type BuyOffer = { count: number; amountKop: number; lessons: number[]; label: string };
+type PayOffer = { amountKop: number; label: string; lessons?: number[]; modules?: number[] };
 
 /** Покупка уроков текущей части вперёд: один урок, два, … Только внутри ближайшего пункта графика. */
 export async function buyOffers(ctx: Pick<TurnContext, "bundle" | "enrollment">, item: ItemRow): Promise<BuyOffer[]> {
@@ -82,6 +85,12 @@ export async function buyOffers(ctx: Pick<TurnContext, "bundle" | "enrollment">,
   return lessonOffers(access)
     .filter((offer) => offer.amountKop <= dueKop(item))
     .map((offer) => ({ ...offer, label: `${offer.count === 1 ? "одному уроку" : `${offer.count} урокам`} модуля ${access.currentModule} (${lessonsLabel(offer.lessons)})` }));
+}
+
+/** Оплата вперёд целыми частями: ближайший платёж графика и следующие за ним, даты графика не меняются. */
+async function aheadBuyOffers(item: ItemRow): Promise<PayOffer[]> {
+  const items = await db.select().from(scheduleItems).where(eq(scheduleItems.planId, item.planId));
+  return aheadOffers(items, item).map((offer) => ({ ...offer, label: `${modulesLabel(offer.modules)} целиком` }));
 }
 
 function parseArgs(raw: string): Record<string, unknown> | null {
@@ -110,7 +119,8 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
   const enrollment = await reloadEnrollment(ctx);
   const item = await nextPayableItem(enrollment);
   const remaining = item ? dueKop(item) : null;
-  const offer = item ? (await buyOffers(ctx, item)).find((option) => option.amountKop === requestedKop && option.amountKop < remaining!) : undefined;
+  const offers: PayOffer[] = item ? [...(await buyOffers(ctx, item)), ...(await aheadBuyOffers(item))] : [];
+  const offer = offers.find((option) => option.amountKop === requestedKop && option.amountKop !== remaining);
   const expectedKop = offer ? offer.amountKop : remaining;
   let active = item ? await activePaymentFor(item.id) : undefined;
   if (active?.confirmationUrl) {
@@ -173,7 +183,7 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
     ok: true,
     status: result.status,
     amount: formatRub(amountKop),
-    ...(offer ? { lessons: offer.lessons } : { modules: item!.modulePositions }),
+    ...(offer?.lessons ? { lessons: offer.lessons } : { modules: offer?.modules ?? item!.modulePositions }),
     payment_id: result.payment.ykId,
     note: result.confirmationUrl ? "Ссылку на оплату система покажет клиенту кнопкой под твоим сообщением. Сам ссылку не пиши." : "Платёж создан.",
     added_by_code: result.additions,
