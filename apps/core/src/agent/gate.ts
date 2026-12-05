@@ -97,7 +97,7 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
   }
   const paidBefore = (await paidModulesOf(enrollment.id)).length;
   const savedCard = enrollment.chargeMode === "auto" && Boolean(enrollment.paymentMethodId) && ["failed", "rescue", "unpaid"].includes(item!.status);
-  const kind: PaymentKind = paidBefore === 0 && item!.seq === 1 ? "first" : savedCard ? "recurring" : "pay_now";
+  const kind: PaymentKind = paidBefore === 0 && item!.seq === 1 ? "first" : "pay_now";
   await logStep(log, {
     phase: "code_decision",
     actor: "code",
@@ -105,7 +105,7 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
     status: "allowed",
     summary: `сумма равна платежу ${item!.seq} графика (${formatRub(item!.amountKop)}), активного платежа нет; код добавит чек и ключ`,
   });
-  const result = await executePayment({ ...ctx, actor, stepId, refStepId: ctx.refStepId }, item!, kind);
+  const result = await executePayment({ ...ctx, actor, stepId, refStepId: ctx.refStepId }, item!, kind, { savedMethod: kind === "pay_now" && savedCard });
   if (!result.ok) {
     if (result.code !== "MCP_ERROR") {
       await logStep(log, { phase: "code_decision", actor: "code", tool: "create_payment", status: "rejected", summary: `до MCP не дошло: ${result.reason}` });

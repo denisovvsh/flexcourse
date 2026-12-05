@@ -14,6 +14,7 @@ async function loop(): Promise<void> {
   try {
     await simTick();
     await tick();
+    await simTick();
   } catch (error) {
     log.error({ err: error }, "тик планировщика");
   } finally {

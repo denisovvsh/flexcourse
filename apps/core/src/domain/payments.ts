@@ -56,13 +56,14 @@ export function moduleLabel(modules: number[]): string {
 }
 
 /** Готовит аргументы, резервирует строку платежа и вызывает create_payment в MCP магазина продавца. */
-export async function executePayment(ctx: ExecContext, item: ItemRow, kind: PaymentKind): Promise<ExecResult> {
+export async function executePayment(ctx: ExecContext, item: ItemRow, kind: PaymentKind, options: { savedMethod?: boolean } = {}): Promise<ExecResult> {
   const connection = mcpFor(ctx.seller);
   if (!connection) return { ok: false, code: "NO_MCP", reason: "у продавца не подключён магазин" };
   const caps = ctx.seller.mcpCapabilities;
   const phone = clientPhone(ctx.client);
+  const useSaved = kind === "recurring" || Boolean(options.savedMethod);
   if (caps?.receipt && !phone) return { ok: false, code: "NO_CONTACT", reason: "нет контакта для чека" };
-  if (kind === "recurring" && !ctx.enrollment.paymentMethodId) return { ok: false, code: "NO_METHOD", reason: "карта не сохранена" };
+  if (useSaved && !ctx.enrollment.paymentMethodId) return { ok: false, code: "NO_METHOD", reason: "карта не сохранена" };
 
   const [{ attempts } = { attempts: 0 }] = await db.select({ attempts: count() }).from(payments).where(eq(payments.scheduleItemId, item.id));
   const ourKey = makeOurKey(ctx.enrollment.number, item.seq, attempts);
@@ -108,7 +109,7 @@ export async function executePayment(ctx: ExecContext, item: ItemRow, kind: Paym
     });
     additions.push("чек с контактом из формы");
   }
-  if (kind === "recurring") {
+  if (useSaved) {
     args.payment_method_id = ctx.enrollment.paymentMethodId;
     additions.push("сохранённый способ оплаты");
   } else if (ctx.enrollment.chargeMode === "auto" && caps?.savePaymentMethod) {
