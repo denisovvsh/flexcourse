@@ -326,7 +326,8 @@ export const payments = pgTable(
     uniqueIndex("payments_active_uq")
       .on(t.scheduleItemId)
       .where(sql`${t.status} in ('creating','pending','unknown')`),
-    check("payments_status_chk", sql`${t.status} in ('creating','pending','succeeded','canceled','unknown','failed')`),
+    // replaced — ссылку заменили другой суммой; платёж ещё опрашивается: если клиент всё же оплатит, деньги зачтутся.
+    check("payments_status_chk", sql`${t.status} in ('creating','pending','succeeded','canceled','unknown','failed','replaced')`),
     check("payments_amount_pos", sql`${t.amountKop} > 0`),
   ],
 );

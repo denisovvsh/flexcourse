@@ -25,7 +25,8 @@
 
 	handle {
 		root * /srv/admin
-		try_files {path} {path}/ /index.html
+		# {path}/index.html вместо {path}/: без редиректа /login → /login/, в котором терялся вход по ссылке #token=.
+		try_files {path} {path}/index.html /index.html
 		file_server
 	}
 

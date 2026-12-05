@@ -58,7 +58,7 @@ export function useApi() {
       if (error.status === 401 && path !== "/api/auth/login") {
         useSession().clear();
         const current = router.currentRoute.value;
-        if (current.path !== "/login") await navigateTo({ path: "/login", query: { next: current.fullPath } });
+        if (bare(current.path) !== "/login") await navigateTo({ path: "/login", query: { next: current.fullPath } });
         throw error;
       }
       if (!options.silent) toast.add({ title: error.message, color: "red", icon: "i-heroicons-exclamation-triangle", timeout: 6000 });

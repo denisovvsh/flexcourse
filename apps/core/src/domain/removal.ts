@@ -5,7 +5,7 @@ import { db } from "../db.js";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type RemovalScope = { sellerIds: string[] } | { courseIds: string[] };
 
-const IN_FLIGHT = ["creating", "pending", "unknown"];
+const IN_FLIGHT = ["creating", "pending", "unknown", "replaced"];
 const UNPAID = ["scheduled", "notified", "charging", "failed", "rescue", "unpaid"];
 
 async function paymentIdsOf(tx: Tx, scope: RemovalScope): Promise<string[]> {

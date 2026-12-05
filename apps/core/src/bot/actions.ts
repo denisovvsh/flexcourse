@@ -39,7 +39,8 @@ async function startFirstPayment(seller: SellerRow, client: ClientRow, courseId:
     seller,
     client,
     courseId,
-    event: "Клиент нажал кнопку согласия с графиком и оставил контакт для чека. Вызови create_payment на сумму первого платежа графика и коротко скажи, что ссылка ниже.",
+    event:
+      "Клиент нажал кнопку согласия с графиком и оставил контакт для чека. Если в разговоре договорились начать с отдельных уроков, вызови create_payment на сумму из lessons.buy_now, иначе — на сумму первого платежа графика (next_payment.amount_value). Коротко скажи, за что ссылка и на какую сумму.",
     fallback: async (ctx) => {
       const item = await nextPayableItem(ctx.enrollment);
       if (!item) return null;

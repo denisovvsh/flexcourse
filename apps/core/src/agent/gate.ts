@@ -33,7 +33,7 @@ import {
   type ItemRow,
   type PlanRow,
 } from "../domain/context.js";
-import { activePaymentFor, applyPaymentStatus, clientPhone, executePayment, logContext, type PaymentKind } from "../domain/payments.js";
+import { activePaymentFor, applyPaymentStatus, clientPhone, executePayment, logContext, replacePayment, type PaymentKind } from "../domain/payments.js";
 import { createDraft, getPlan, markPlan, requestPlanApproval } from "../domain/plans.js";
 import { notifyOwner } from "../domain/owner.js";
 import { stateCard } from "./card.js";
@@ -108,16 +108,28 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
   });
   const enrollment = await reloadEnrollment(ctx);
   const item = await nextPayableItem(enrollment);
-  const active = item ? await activePaymentFor(item.id) : undefined;
-  if (active && active.status !== "succeeded" && active.confirmationUrl) {
-    await logStep(log, { phase: "code_decision", actor: "code", tool: "create_payment", status: "rejected", summary: "на этот платёж графика уже есть активная ссылка, второй платёж не создан" });
-    ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(active.amountKop)}`, active.confirmationUrl);
-    ctx.ui.linkPaymentId = active.id;
-    return { ok: false, code: "DUPLICATE", reason: "ссылка на этот платёж уже есть, система покажет её кнопкой" };
-  }
   const remaining = item ? dueKop(item) : null;
   const offer = item ? (await buyOffers(ctx, item)).find((option) => option.amountKop === requestedKop && option.amountKop < remaining!) : undefined;
   const expectedKop = offer ? offer.amountKop : remaining;
+  let active = item ? await activePaymentFor(item.id) : undefined;
+  if (active?.confirmationUrl) {
+    const otherAllowedAmount = requestedKop !== active.amountKop && requestedKop === expectedKop;
+    if (otherAllowedAmount && (await replacePayment(ctx.seller, ctx.client, active))) {
+      await logStep(log, {
+        phase: "code_decision",
+        actor: "code",
+        tool: "create_payment",
+        status: "replaced",
+        summary: `прежняя ссылка на ${formatRub(active.amountKop)} снята, клиент выбрал ${formatRub(requestedKop)}; старый платёж опрашивается, оплата по нему тоже зачтётся`,
+      });
+      active = undefined;
+    } else {
+      await logStep(log, { phase: "code_decision", actor: "code", tool: "create_payment", status: "rejected", summary: `на этот платёж графика уже есть ссылка на ${formatRub(active.amountKop)}, второй платёж не создан` });
+      ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(active.amountKop)}`, active.confirmationUrl);
+      ctx.ui.linkPaymentId = active.id;
+      return { ok: false, code: "DUPLICATE", amount: formatRub(active.amountKop), reason: `ссылка на ${formatRub(active.amountKop)} уже есть, система покажет её кнопкой; называй именно эту сумму` };
+    }
+  }
   const decision = reviewCreatePayment({
     requestedKop,
     expectedKop,

@@ -9,7 +9,7 @@ import { newStepId } from "../mcplog.js";
 import type { SellerRow } from "../sellers.js";
 import { pauseAccess } from "../domain/access.js";
 import { dueKop, loadCourse, timezoneOf, type ClientRow, type EnrollmentRow, type ItemRow } from "../domain/context.js";
-import { activePaymentFor, executePayment, moduleLabel, pollPayment, rememberLinkMessage } from "../domain/payments.js";
+import { activePaymentFor, executePayment, moduleLabel, OPEN_PAYMENT, pollPayment, rememberLinkMessage } from "../domain/payments.js";
 
 export async function pollDuePayments(): Promise<void> {
   const due = await db
@@ -17,7 +17,7 @@ export async function pollDuePayments(): Promise<void> {
     .from(payments)
     .where(
       and(
-        inArray(payments.status, ["pending", "unknown", "creating"]),
+        inArray(payments.status, OPEN_PAYMENT),
         or(lte(payments.nextPollAt, new Date()), and(eq(payments.status, "creating"), lte(payments.createdAt, new Date(Date.now() - 60_000)))),
       ),
     )

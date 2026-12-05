@@ -43,6 +43,13 @@
       "when": 1796487491711,
       "tag": "0005_course_covers",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796491097477,
+      "tag": "0006_payment_replaced",
+      "breakpoints": true
     }
   ]
 }

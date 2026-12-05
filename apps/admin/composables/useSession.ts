@@ -42,6 +42,11 @@ export function useSession() {
   return { account, checked, unreachable, set, clear, load, logout };
 }
 
+/** Путь без слеша на конце: статика отдаёт страницы и как /login, и как /login/. */
+export function bare(path: string): string {
+  return path.replace(/\/+$/, "") || "/";
+}
+
 export function safeNext(value: unknown): string {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/login") || value === "/") return "/cabinet";
   return value;

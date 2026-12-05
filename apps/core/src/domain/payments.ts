@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, sql } from "drizzle-orm";
 import { clients, enrollments, events, payments, plans, receipts, rescueCases, scheduleItems } from "@flexcourse/db";
 import { allocatePayment, formatRub, kopToValue, lessonsLabel, type PaymentLine } from "@flexcourse/shared";
 import { nowFor } from "../clock.js";
@@ -50,6 +50,25 @@ export async function activePaymentFor(itemId: string): Promise<PaymentRow | und
   return db.query.payments.findFirst({
     where: and(eq(payments.scheduleItemId, itemId), inArray(payments.status, ["creating", "pending", "unknown"])),
   });
+}
+
+/** Статусы, по которым ещё может прийти оплата: заменённую ссылку клиент мог открыть раньше и оплатить. */
+export const OPEN_PAYMENT = ["creating", "pending", "unknown", "replaced"];
+
+/**
+ * Клиент выбрал другую сумму, пока висит ссылка: сообщение со старой ссылкой убирается, платёж помечается replaced
+ * и продолжает опрашиваться. false — заменить нельзя: ссылки ещё нет или платёж уже сменил статус.
+ */
+export async function replacePayment(seller: SellerRow, client: ClientRow, payment: PaymentRow): Promise<boolean> {
+  if (!payment.confirmationUrl) return false;
+  const [replaced] = await db
+    .update(payments)
+    .set({ status: "replaced", updatedAt: new Date() })
+    .where(and(eq(payments.id, payment.id), eq(payments.status, "pending")))
+    .returning();
+  if (!replaced) return false;
+  await retireMessage(seller, client, replaced.linkMessageId);
+  return true;
 }
 
 /** Запоминает сообщение со ссылкой на оплату; прежнее сообщение с той же ссылкой убирается. */
@@ -218,7 +237,7 @@ async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promis
     const [payment] = await tx
       .update(payments)
       .set({ status: "succeeded", ykId: parsed.id, paymentMethodId: parsed.paymentMethodId, nextPollAt: null, updatedAt: new Date() })
-      .where(and(eq(payments.id, paymentId), inArray(payments.status, ["creating", "pending", "unknown"])))
+      .where(and(eq(payments.id, paymentId), inArray(payments.status, OPEN_PAYMENT)))
       .returning();
     if (!payment) return null;
     const [enrollment] = await tx.select().from(enrollments).where(eq(enrollments.id, payment.enrollmentId)).for("update");
@@ -230,9 +249,29 @@ async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promis
       settled = !current || paidKop >= current.amountKop;
       [item] = await tx
         .update(scheduleItems)
-        .set({ paidKop, ...(settled ? { status: "paid", nextRetryAt: null } : {}) })
+        .set({ paidKop: current ? Math.min(paidKop, current.amountKop) : paidKop, ...(settled ? { status: "paid", nextRetryAt: null } : {}) })
         .where(eq(scheduleItems.id, payment.scheduleItemId))
         .returning();
+      // Оплатили и заменённую ссылку, и новую: излишек уменьшает следующие платежи графика, а не теряется.
+      let excess = current ? paidKop - current.amountKop : 0;
+      if (current && excess > 0) {
+        const following = await tx
+          .select()
+          .from(scheduleItems)
+          .where(and(eq(scheduleItems.planId, current.planId), gt(scheduleItems.seq, current.seq), inArray(scheduleItems.status, ["scheduled", "notified", "failed", "rescue", "unpaid"])))
+          .orderBy(asc(scheduleItems.seq));
+        for (const next of following) {
+          const take = Math.min(excess, next.amountKop - next.paidKop);
+          if (take <= 0) continue;
+          excess -= take;
+          const nextPaid = next.paidKop + take;
+          await tx
+            .update(scheduleItems)
+            .set({ paidKop: nextPaid, ...(nextPaid >= next.amountKop ? { status: "paid", nextRetryAt: null } : {}) })
+            .where(eq(scheduleItems.id, next.id));
+          if (excess <= 0) break;
+        }
+      }
     }
     const wasPaused = Boolean(enrollment!.accessPausedAt);
     const starting = ["negotiating", "awaiting_first_payment"].includes(enrollment!.status);
@@ -315,6 +354,13 @@ async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promis
 }
 
 async function handleCanceled(paymentId: string): Promise<void> {
+  const [replaced] = await db
+    .update(payments)
+    .set({ status: "canceled", nextPollAt: null, updatedAt: new Date() })
+    .where(and(eq(payments.id, paymentId), eq(payments.status, "replaced")))
+    .returning();
+  // Заменённая ссылка истекла: клиент уже получил другую, сообщать и спасать нечего.
+  if (replaced) return;
   const [payment] = await db
     .update(payments)
     .set({ status: "canceled", nextPollAt: null, updatedAt: new Date() })

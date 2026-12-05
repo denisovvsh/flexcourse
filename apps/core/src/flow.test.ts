@@ -2,6 +2,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { approvals, enrollments, guardEvents, llmCalls, mcpLog, payments, plans, scheduleItems } from "@flexcourse/db";
+import { shiftDate } from "@flexcourse/shared";
+import { localDate } from "./clock.js";
 import { db } from "./db.js";
 import { buildServer } from "./http/server.js";
 import { pollPayment } from "./domain/payments.js";
@@ -12,6 +14,9 @@ import { callback, contact, groupText, lastSent, llm, makeSeller, pii, privateTe
 
 let app: FastifyInstance;
 const IRINA = 5001;
+
+/** Дата по часовому поясу аккаунта, как её считает приложение: с полуночи до 07:00 по Новосибирску она опережает UTC. */
+const inDays = (days: number) => shiftDate(localDate(new Date(), "Asia/Novosibirsk"), days);
 
 beforeAll(async () => {
   await startStubs();
@@ -104,7 +109,7 @@ describe("оплата: модель выбирает инструмент, ко
         tool_calls: [
           {
             name: "validate_plan",
-            args: { items: [0, 10, 20, 30].map((offset, index) => ({ due_date: new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10), modules: [index + 1] })) },
+            args: { items: [0, 10, 20, 30].map((offset, index) => ({ due_date: inDays(offset), modules: [index + 1] })) },
           },
         ],
       },
@@ -192,8 +197,8 @@ async function activeEnrollment(options: { paid?: boolean } = {}) {
     .set({ chargeMode: "auto", consentStepId: "00000000-0000-0000-0000-000000000001", status: "awaiting_first_payment" })
     .where(eq(enrollments.id, started.id))
     .returning();
-  const today = new Date().toISOString().slice(0, 10);
-  const items = [0, 10, 20, 30].map((offset, index) => ({ seq: index + 1, modules: [index + 1], dueDate: new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10), amountKop: 900_000 }));
+  const today = inDays(0);
+  const items = [0, 10, 20, 30].map((offset, index) => ({ seq: index + 1, modules: [index + 1], dueDate: inDays(offset), amountKop: 900_000 }));
   const [plan] = await db.insert(plans).values({ enrollmentId: enrollment!.id, version: 1, status: "active", items, validation: { ok: true, withinPolicy: true } }).returning();
   await db.insert(scheduleItems).values(items.map((item) => ({ planId: plan!.id, enrollmentId: enrollment!.id, seq: item.seq, modulePositions: item.modules, amountKop: item.amountKop, dueDate: item.dueDate })));
   await db.update(enrollments).set({ currentPlanId: plan!.id }).where(eq(enrollments.id, enrollment!.id));
@@ -276,9 +281,7 @@ describe("график по умолчанию и оплата по урокам
     await hook(seller.id, privateText(IRINA, "/start"));
     expect(llm.requests).toHaveLength(0);
     const draft = (await db.query.plans.findFirst({ where: eq(plans.status, "pending_client") }))!;
-    const today = new Date().toISOString().slice(0, 10);
-    const step = (days: number) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-    expect(draft.items.map((item) => [item.dueDate, item.amountKop])).toEqual([0, 14, 28, 42].map((days) => [step(days), 900_000]));
+    expect(draft.items.map((item) => [item.dueDate, item.amountKop])).toEqual([0, 14, 28, 42].map((days) => [inDays(days), 900_000]));
     const offer = lastSent()!;
     expect(String(offer.payload.text)).toMatch(/Даты следующих платежей можно поменять/);
     expect(String(offer.payload.text)).toMatch(/хоть по одному уроку/);
@@ -315,6 +318,45 @@ describe("график по умолчанию и оплата по урокам
     await pollPayment(rest);
     expect((await db.query.scheduleItems.findFirst({ where: eq(scheduleItems.seq, 1) }))!.status).toBe("paid");
     expect((await onLesson(seller, client, course.id, 3)).ok).toBe(true);
+  });
+
+  it("висит ссылка на 9 000, клиент выбрал урок за 3 000: старая ссылка снимается, оплата обеих не теряет денег", async () => {
+    const { ctx, fake } = await activeEnrollment();
+    const { rescueCases } = await import("@flexcourse/db");
+    expect(await gateCreatePayment(ctx(), { amount: { value: "9000.00", currency: "RUB" } }, "code")).toMatchObject({ ok: true });
+    const full = (await db.query.payments.findFirst({ where: eq(payments.amountKop, 900_000) }))!;
+
+    const lesson = await gateCreatePayment(ctx(), { amount: { value: "3000.00", currency: "RUB" } }, "model");
+    expect(lesson).toMatchObject({ ok: true, amount: "3 000 ₽", lessons: [1] });
+    expect((await db.query.payments.findFirst({ where: eq(payments.id, full.id) }))!.status).toBe("replaced");
+    const decision = await db.query.mcpLog.findFirst({ where: and(eq(mcpLog.phase, "code_decision"), eq(mcpLog.status, "replaced")) });
+    expect(decision?.summary).toMatch(/прежняя ссылка на 9 000/);
+
+    const again = await gateCreatePayment(ctx(), { amount: { value: "3000.00", currency: "RUB" } }, "model");
+    expect(again).toMatchObject({ ok: false, code: "DUPLICATE", amount: "3 000 ₽" });
+
+    const part = (await db.query.payments.findFirst({ where: eq(payments.amountKop, 300_000) }))!;
+    fake!.pay(part.ykId!, "succeeded");
+    await pollPayment(part);
+    fake!.pay(full.ykId!, "succeeded");
+    await pollPayment((await db.query.payments.findFirst({ where: eq(payments.id, full.id) }))!);
+    const items = await db.select().from(scheduleItems).orderBy(scheduleItems.seq);
+    expect(items.slice(0, 2).map((item) => [item.status, item.paidKop])).toEqual([["paid", 900_000], ["scheduled", 300_000]]);
+    expect(await db.select().from(rescueCases)).toHaveLength(0);
+  });
+
+  it("заменённая ссылка истекла: платёж закрывается молча, без спасения и сообщения клиенту", async () => {
+    const { ctx, fake } = await activeEnrollment();
+    const { rescueCases } = await import("@flexcourse/db");
+    await gateCreatePayment(ctx(), { amount: { value: "9000.00", currency: "RUB" } }, "code");
+    const full = (await db.query.payments.findFirst({ where: eq(payments.amountKop, 900_000) }))!;
+    await gateCreatePayment(ctx(), { amount: { value: "3000.00", currency: "RUB" } }, "model");
+    const sentBefore = sent().length;
+    fake!.pay(full.ykId!, "canceled");
+    await pollPayment((await db.query.payments.findFirst({ where: eq(payments.id, full.id) }))!);
+    expect((await db.query.payments.findFirst({ where: eq(payments.id, full.id) }))!.status).toBe("canceled");
+    expect(await db.select().from(rescueCases)).toHaveLength(0);
+    expect(sent().length).toBe(sentBefore);
   });
 
   it("бесплатные уроки: до оплаты открыт бесплатный урок части 1, бесплатный урок части 2 — после оплаты части 1", async () => {
@@ -368,7 +410,7 @@ describe("возвращение после возврата", () => {
     expect((await computeQuote({ ...ctx(), enrollment: refunded })).refundKop).toBe(0);
     expect((await onLesson(seller, client, course.id, 2)).ok).toBe(false);
 
-    const dates = [0, 10, 20, 30].map((offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10));
+    const dates = [0, 10, 20, 30].map((offset) => inDays(offset));
     llm.queue.push({ tool_calls: [{ name: "validate_plan", args: { items: dates.map((date, index) => ({ due_date: date, modules: [index + 1] })) } }] }, { content: "Первая доплата 6 000 ₽." });
     await hook(seller.id, privateText(IRINA, "Передумала, хочу продолжить курс"));
     expect(await db.select().from(enrollments)).toHaveLength(1);
