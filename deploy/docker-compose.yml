@@ -68,6 +68,21 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Просмотр базы. Порт открыт только на 127.0.0.1 сервера: заходить через SSH-туннель
+  # ssh -L 8080:127.0.0.1:8080 <сервер>, затем http://127.0.0.1:8080 (сервер postgres, логин и пароль из POSTGRES_*).
+  adminer:
+    image: adminer:4
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+    networks: [internal]
+
   caddy:
     build:
       context: ..
