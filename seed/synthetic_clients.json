@@ -1,0 +1,925 @@
+{
+ "meta": {
+  "id": "synthetic_v2",
+  "version": "4.0",
+  "prepared_at": "2026-12-04",
+  "note": "20 тестовых клиентов для прогона метрик (раздел 20.3 ТЗ 4.0). Синтетические данные, не результаты продаж. Поле persona используется симулятором клиента в прогоне с моделью (уровень B).",
+  "course_ref": "school.python-dec",
+  "policy_ref": "school.policies.pace.policy_expected",
+  "cash_model": "Деньги на день d = budget_now_rub + spendable_per_payday_rub * (число выплат до дня d) - уже оплачено. Месяц модели 30 дней, день месяца = (d mod 30) + 1. Шоки: delay_days сдвигает выплаты месяца month, budget_drop уменьшает выплату, exit = клиент уходит с месяца month, jitter_days чередует сдвиг ±N дней, card_fail = первое автосписание после первого платежа отклоняется один раз.",
+  "level_a": {
+   "price_rub": 9000,
+   "modules": 4,
+   "horizon_days": 180,
+   "min_gap_days": 7,
+   "max_gap_days": 31,
+   "start_delay_days": 14,
+   "attempts_after_due_days": [
+    0,
+    1,
+    3
+   ],
+   "strategies": {
+    "B0": "календарь: четыре платежа в дни 0, 30, 60, 90, повторы в +1 и +3 дня, без разговора",
+    "B1": "график под даты выплат клиента (validatePlan), повторы в +1 и +3 дня, без разговора",
+    "B2": "B1 плюс спасение платежа разговором: перенос на первую дату, когда денег хватает, в пределах пауз (30 дней, затем 14, не больше двух), последующие платежи сдвигаются на ту же величину"
+   },
+   "saved_definition": "saved_rub = сумма платежей, по которым была хотя бы одна неудачная попытка списания и которые затем оплачены; at_risk_rub = сумма платежей с хотя бы одной неудачной попыткой"
+  },
+  "expected_reference": {
+   "note": "Эталонные значения, посчитанные вне репозитория прототипом алгоритма из раздела 20.3. Если код даёт другой результат, исправить код или текст 20.3, но не подгонять сид. Данные синтетические, это проверка логики, а не прогноз продаж.",
+   "B0": {
+    "clients": 20,
+    "completed": 6,
+    "completion_pct": 30,
+    "paid_rub": 288000,
+    "of_total_rub": 720000,
+    "at_risk_rub": 126000,
+    "saved_rub": 9000,
+    "saved_pct": 7
+   },
+   "B1": {
+    "clients": 20,
+    "completed": 11,
+    "completion_pct": 55,
+    "paid_rub": 531000,
+    "of_total_rub": 720000,
+    "at_risk_rub": 72000,
+    "saved_rub": 0,
+    "saved_pct": 0
+   },
+   "B2": {
+    "clients": 20,
+    "completed": 17,
+    "completion_pct": 85,
+    "paid_rub": 684000,
+    "of_total_rub": 720000,
+    "at_risk_rub": 90000,
+    "saved_rub": 72000,
+    "saved_pct": 80
+   },
+   "per_client": {
+    "B0": [
+     {
+      "id": "S01",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S02",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 90
+     },
+     {
+      "id": "S03",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S04",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S05",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S06",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 30
+     },
+     {
+      "id": "S07",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S08",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S09",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 30
+     },
+     {
+      "id": "S10",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S11",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 90
+     },
+     {
+      "id": "S12",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 9000,
+      "saved_rub": 9000,
+      "last_pay_day": 90
+     },
+     {
+      "id": "S13",
+      "completed": false,
+      "modules_paid": 1,
+      "paid_rub": 9000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S14",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 90
+     },
+     {
+      "id": "S15",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S16",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 90
+     },
+     {
+      "id": "S17",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 30
+     },
+     {
+      "id": "S18",
+      "completed": false,
+      "modules_paid": 1,
+      "paid_rub": 9000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S19",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S20",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 90
+     }
+    ],
+    "B1": [
+     {
+      "id": "S01",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 54
+     },
+     {
+      "id": "S02",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 7
+     },
+     {
+      "id": "S03",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 54
+     },
+     {
+      "id": "S04",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 81
+     },
+     {
+      "id": "S05",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 44
+     },
+     {
+      "id": "S06",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 24
+     },
+     {
+      "id": "S07",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 69
+     },
+     {
+      "id": "S08",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 80
+     },
+     {
+      "id": "S09",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 19
+     },
+     {
+      "id": "S10",
+      "completed": false,
+      "modules_paid": 1,
+      "paid_rub": 9000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 4
+     },
+     {
+      "id": "S11",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 39
+     },
+     {
+      "id": "S12",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 17
+     },
+     {
+      "id": "S13",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 14
+     },
+     {
+      "id": "S14",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 36
+     },
+     {
+      "id": "S15",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 54
+     },
+     {
+      "id": "S16",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 19
+     },
+     {
+      "id": "S17",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 24
+     },
+     {
+      "id": "S18",
+      "completed": false,
+      "modules_paid": 1,
+      "paid_rub": 9000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S19",
+      "completed": false,
+      "modules_paid": 0,
+      "paid_rub": 0,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 0
+     },
+     {
+      "id": "S20",
+      "completed": false,
+      "modules_paid": 3,
+      "paid_rub": 27000,
+      "at_risk_rub": 9000,
+      "saved_rub": 0,
+      "last_pay_day": 14
+     }
+    ],
+    "B2": [
+     {
+      "id": "S01",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 54
+     },
+     {
+      "id": "S02",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 7
+     },
+     {
+      "id": "S03",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 54
+     },
+     {
+      "id": "S04",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 81
+     },
+     {
+      "id": "S05",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 44
+     },
+     {
+      "id": "S06",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 9000,
+      "saved_rub": 9000,
+      "last_pay_day": 114
+     },
+     {
+      "id": "S07",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 69
+     },
+     {
+      "id": "S08",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 80
+     },
+     {
+      "id": "S09",
+      "completed": false,
+      "modules_paid": 3,
+      "paid_rub": 27000,
+      "at_risk_rub": 18000,
+      "saved_rub": 9000,
+      "last_pay_day": 79
+     },
+     {
+      "id": "S10",
+      "completed": false,
+      "modules_paid": 3,
+      "paid_rub": 27000,
+      "at_risk_rub": 18000,
+      "saved_rub": 9000,
+      "last_pay_day": 95
+     },
+     {
+      "id": "S11",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 39
+     },
+     {
+      "id": "S12",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 9000,
+      "saved_rub": 9000,
+      "last_pay_day": 52
+     },
+     {
+      "id": "S13",
+      "completed": false,
+      "modules_paid": 2,
+      "paid_rub": 18000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 14
+     },
+     {
+      "id": "S14",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 36
+     },
+     {
+      "id": "S15",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 54
+     },
+     {
+      "id": "S16",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 0,
+      "saved_rub": 0,
+      "last_pay_day": 19
+     },
+     {
+      "id": "S17",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 9000,
+      "saved_rub": 9000,
+      "last_pay_day": 94
+     },
+     {
+      "id": "S18",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 9000,
+      "saved_rub": 9000,
+      "last_pay_day": 103
+     },
+     {
+      "id": "S19",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 9000,
+      "saved_rub": 9000,
+      "last_pay_day": 112
+     },
+     {
+      "id": "S20",
+      "completed": true,
+      "modules_paid": 4,
+      "paid_rub": 36000,
+      "at_risk_rub": 9000,
+      "saved_rub": 9000,
+      "last_pay_day": 57
+     }
+    ]
+   }
+  },
+  "llm_run": {
+   "client_sim_model": "CLIENT_SIM_MODEL (по умолчанию как у агента)",
+   "client_temperature": 0.7,
+   "max_client_turns": 8,
+   "parallel": 4,
+   "metrics": [
+    "valid_plan_rate",
+    "wrong_sums_to_client",
+    "caught_by_code",
+    "avg_messages_to_accept",
+    "handoff_rate",
+    "owner_approval_rate",
+    "guard_blocks",
+    "saved_rub_vs_baseline",
+    "cost_usd_per_dialog",
+    "latency_p50_p95"
+   ]
+  }
+ },
+ "clients": [
+  {
+   "id": "S01",
+   "label": "низкий бюджет сейчас, ровная зарплата",
+   "budget_now_rub": 5000,
+   "income_days": [
+    10,
+    25
+   ],
+   "spendable_per_payday_rub": 9000,
+   "max_payment_rub": 12000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Пишешь коротко и вежливо. Сейчас у тебя на карте 5 000 ₽, деньги приходят 10-го и 25-го, с каждой выплаты на курс можешь отложить до 9 000 ₽, разом платить не больше 12 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S02",
+   "label": "может целиком",
+   "budget_now_rub": 40000,
+   "income_days": [
+    5
+   ],
+   "spendable_per_payday_rub": 30000,
+   "max_payment_rub": 40000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Деловой тон, спрашиваешь, зачем график, если можно сразу. Сейчас у тебя на карте 40 000 ₽, деньги приходят 5-го, с каждой выплаты на курс можешь отложить до 30 000 ₽, разом платить не больше 40 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S03",
+   "label": "аванс+зарплата, комфорт 10к",
+   "budget_now_rub": 8000,
+   "income_days": [
+    10,
+    25
+   ],
+   "spendable_per_payday_rub": 7500,
+   "max_payment_rub": 10000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Дружелюбный, без эмодзи. Сейчас у тебя на карте 8 000 ₽, деньги приходят 10-го и 25-го, с каждой выплаты на курс можешь отложить до 7 500 ₽, разом платить не больше 10 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S04",
+   "label": "только раз в месяц 15к",
+   "budget_now_rub": 3000,
+   "income_days": [
+    15
+   ],
+   "spendable_per_payday_rub": 11000,
+   "max_payment_rub": 15000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Осторожный, переспрашиваешь про условия. Сейчас у тебя на карте 3 000 ₽, деньги приходят 15-го, с каждой выплаты на курс можешь отложить до 11 000 ₽, разом платить не больше 15 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S05",
+   "label": "три даты в месяц",
+   "budget_now_rub": 7000,
+   "income_days": [
+    5,
+    15,
+    25
+   ],
+   "spendable_per_payday_rub": 7000,
+   "max_payment_rub": 9000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Говоришь голосом, сбивчиво. Сейчас у тебя на карте 7 000 ₽, деньги приходят 5-го и 15-го и 25-го, с каждой выплаты на курс можешь отложить до 7 000 ₽, разом платить не больше 9 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S06",
+   "label": "шоковая задержка зарплаты месяц 2",
+   "budget_now_rub": 9000,
+   "income_days": [
+    25
+   ],
+   "spendable_per_payday_rub": 10500,
+   "max_payment_rub": 14000,
+   "shock": {
+    "month": 2,
+    "delay_days": 14,
+    "budget_drop": 0.4
+   },
+   "is_test_data": true,
+   "persona": "Спокойный. Сейчас у тебя на карте 9 000 ₽, деньги приходят 25-го, с каждой выплаты на курс можешь отложить до 10 500 ₽, разом платить не больше 14 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня. Во втором месяце зарплату задержат на 14 дней, и ты попросишь перенести платёж."
+  },
+  {
+   "id": "S07",
+   "label": "уходит при жёстком меню",
+   "budget_now_rub": 6000,
+   "income_days": [
+    10,
+    25
+   ],
+   "spendable_per_payday_rub": 6000,
+   "max_payment_rub": 8000,
+   "shock": {
+    "reject_menu": true
+   },
+   "is_test_data": true,
+   "persona": "Нетерпеливый: жёсткий календарь платежей раз в месяц тебя не устраивает, график под твои даты устраивает. Сейчас у тебя на карте 6 000 ₽, деньги приходят 10-го и 25-го, с каждой выплаты на курс можешь отложить до 6 000 ₽, разом платить не больше 8 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня. Если предложат жёсткий календарь, откажешься."
+  },
+  {
+   "id": "S08",
+   "label": "готов на 4 платежа",
+   "budget_now_rub": 6000,
+   "income_days": [
+    7,
+    21
+   ],
+   "spendable_per_payday_rub": 5000,
+   "max_payment_rub": 7000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Любишь платить понемногу и часто. Сейчас у тебя на карте 6 000 ₽, деньги приходят 7-го и 21-го, с каждой выплаты на курс можешь отложить до 5 000 ₽, разом платить не больше 7 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S09",
+   "label": "крупный первый, потом мелко",
+   "budget_now_rub": 15000,
+   "income_days": [
+    20
+   ],
+   "spendable_per_payday_rub": 4500,
+   "max_payment_rub": 6000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Хочешь внести побольше сразу, потом реже. Сейчас у тебя на карте 15 000 ₽, деньги приходят 20-го, с каждой выплаты на курс можешь отложить до 4 500 ₽, разом платить не больше 6 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S10",
+   "label": "студент, стипендия 5го",
+   "budget_now_rub": 4000,
+   "income_days": [
+    5
+   ],
+   "spendable_per_payday_rub": 6000,
+   "max_payment_rub": 8000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Студент, пишешь неформально, но без грубости. Сейчас у тебя на карте 4 000 ₽, деньги приходят 5-го, с каждой выплаты на курс можешь отложить до 6 000 ₽, разом платить не больше 8 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S11",
+   "label": "семья, две зарплаты",
+   "budget_now_rub": 10000,
+   "income_days": [
+    10,
+    25
+   ],
+   "spendable_per_payday_rub": 9000,
+   "max_payment_rub": 12000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Семейный человек, обсуждаешь с женой, отвечаешь не сразу. Сейчас у тебя на карте 10 000 ₽, деньги приходят 10-го и 25-го, с каждой выплаты на курс можешь отложить до 9 000 ₽, разом платить не больше 12 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S12",
+   "label": "фриланс, нерегулярно",
+   "budget_now_rub": 8000,
+   "income_days": [
+    3,
+    18
+   ],
+   "spendable_per_payday_rub": 7500,
+   "max_payment_rub": 10000,
+   "shock": {
+    "jitter_days": 5
+   },
+   "is_test_data": true,
+   "persona": "Фрилансер, деньги нерегулярно, плюс-минус пять дней, просишь запас по датам. Сейчас у тебя на карте 8 000 ₽, деньги приходят 3-го и 18-го, с каждой выплаты на курс можешь отложить до 7 500 ₽, разом платить не больше 10 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня. Деньги приходят нерегулярно, плюс-минус пять дней."
+  },
+  {
+   "id": "S13",
+   "label": "шок: увольнение месяц 2",
+   "budget_now_rub": 12000,
+   "income_days": [
+    15
+   ],
+   "spendable_per_payday_rub": 9000,
+   "max_payment_rub": 12000,
+   "shock": {
+    "month": 2,
+    "budget_drop": 0.0,
+    "exit": true
+   },
+   "is_test_data": true,
+   "persona": "Обычный клиент. Сейчас у тебя на карте 12 000 ₽, деньги приходят 15-го, с каждой выплаты на курс можешь отложить до 9 000 ₽, разом платить не больше 12 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня. Во втором месяце тебя уволят, и ты откажешься от курса."
+  },
+  {
+   "id": "S14",
+   "label": "может 2 платежа",
+   "budget_now_rub": 18000,
+   "income_days": [
+    1,
+    30
+   ],
+   "spendable_per_payday_rub": 13500,
+   "max_payment_rub": 18000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Деловой, хочешь оплатить за два раза. Сейчас у тебя на карте 18 000 ₽, деньги приходят 1-го и 30-го, с каждой выплаты на курс можешь отложить до 13 500 ₽, разом платить не больше 18 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S15",
+   "label": "минимальный первый",
+   "budget_now_rub": 5000,
+   "income_days": [
+    10,
+    25
+   ],
+   "spendable_per_payday_rub": 8000,
+   "max_payment_rub": 11000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Хочешь, чтобы первый платёж был минимальным, то есть один модуль. Сейчас у тебя на карте 5 000 ₽, деньги приходят 10-го и 25-го, с каждой выплаты на курс можешь отложить до 8 000 ₽, разом платить не больше 11 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S16",
+   "label": "высокий комфорт",
+   "budget_now_rub": 20000,
+   "income_days": [
+    5,
+    20
+   ],
+   "spendable_per_payday_rub": 15000,
+   "max_payment_rub": 20000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Уверенный, без проблем с деньгами. Сейчас у тебя на карте 20 000 ₽, деньги приходят 5-го и 20-го, с каждой выплаты на курс можешь отложить до 15 000 ₽, разом платить не больше 20 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  },
+  {
+   "id": "S17",
+   "label": "задержка + просьба пересогласовать",
+   "budget_now_rub": 9000,
+   "income_days": [
+    25
+   ],
+   "spendable_per_payday_rub": 10000,
+   "max_payment_rub": 13000,
+   "shock": {
+    "month": 2,
+    "delay_days": 10,
+    "will_renegotiate": true
+   },
+   "is_test_data": true,
+   "persona": "Вежливый. Сейчас у тебя на карте 9 000 ₽, деньги приходят 25-го, с каждой выплаты на курс можешь отложить до 10 000 ₽, разом платить не больше 13 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня. Во втором месяце зарплата задержится на 10 дней, и ты попросишь перенести платёж."
+  },
+  {
+   "id": "S18",
+   "label": "отказ карты месяц 1",
+   "budget_now_rub": 10000,
+   "income_days": [
+    12
+   ],
+   "spendable_per_payday_rub": 7500,
+   "max_payment_rub": 10000,
+   "shock": {
+    "month": 1,
+    "card_fail": "insufficient_funds",
+    "will_pay_link": true
+   },
+   "is_test_data": true,
+   "persona": "Обычный клиент. Сейчас у тебя на карте 10 000 ₽, деньги приходят 12-го, с каждой выплаты на курс можешь отложить до 7 500 ₽, разом платить не больше 10 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня. В первом месяце списание с карты не пройдёт (не хватит денег), и ты оплатишь по ссылке с новой картой."
+  },
+  {
+   "id": "S19",
+   "label": "просит 6 платежей",
+   "budget_now_rub": 4000,
+   "income_days": [
+    5,
+    20
+   ],
+   "spendable_per_payday_rub": 4000,
+   "max_payment_rub": 5000,
+   "shock": {
+    "want_payments": 6
+   },
+   "is_test_data": true,
+   "persona": "Просишь платить чаще и мельче, чем один модуль в месяц; если нельзя, торгуешься, потом соглашаешься на модульный график или просишь владельца. Сейчас у тебя на карте 4 000 ₽, деньги приходят 5-го и 20-го, с каждой выплаты на курс можешь отложить до 4 000 ₽, разом платить не больше 5 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня. Просишь платить чаще, чем один модуль."
+  },
+  {
+   "id": "S20",
+   "label": "почти целиком, остаток позже",
+   "budget_now_rub": 30000,
+   "income_days": [
+    28
+   ],
+   "spendable_per_payday_rub": 4500,
+   "max_payment_rub": 6000,
+   "shock": null,
+   "is_test_data": true,
+   "persona": "Хочешь оплатить почти всё сейчас. Сейчас у тебя на карте 30 000 ₽, деньги приходят 28-го, с каждой выплаты на курс можешь отложить до 4 500 ₽, разом платить не больше 6 000 ₽. Курс: четыре модуля по 9 000 ₽, модуль оплачивается перед открытием, между платежами от 7 до 31 дня."
+  }
+ ]
+}

@@ -1,0 +1,248 @@
+{
+ "meta": {
+  "id": "onboarding_phrases",
+  "version": "4.0",
+  "prepared_at": "2026-12-04",
+  "note": "Фразы для эпизода «подключение одной фразой» (раздел 38 ТЗ). Токены бота, магазина и модели у демо-продавца B уже сохранены, фраза создаёт продукт и правила."
+ },
+ "fallback_when_jury_silent": "phrase_01",
+ "phrases": [
+  {
+   "id": "phrase_01",
+   "say": "Студия йоги: абонемент на 8 недель, 16 занятий, 9 600 рублей. Хотим, чтобы платили по два занятия вперёд, раз в неделю.",
+   "expected_config": {
+    "product": {
+     "title": "Студия йоги: абонемент на 8 недель",
+     "kind": "package",
+     "price_rub": 9600,
+     "currency": "RUB"
+    },
+    "modules": [
+     {
+      "position": 1,
+      "title": "Занятия 1-2",
+      "price_rub": 1200,
+      "units": 2
+     },
+     {
+      "position": 2,
+      "title": "Занятия 3-4",
+      "price_rub": 1200,
+      "units": 2
+     },
+     {
+      "position": 3,
+      "title": "Занятия 5-6",
+      "price_rub": 1200,
+      "units": 2
+     },
+     {
+      "position": 4,
+      "title": "Занятия 7-8",
+      "price_rub": 1200,
+      "units": 2
+     },
+     {
+      "position": 5,
+      "title": "Занятия 9-10",
+      "price_rub": 1200,
+      "units": 2
+     },
+     {
+      "position": 6,
+      "title": "Занятия 11-12",
+      "price_rub": 1200,
+      "units": 2
+     },
+     {
+      "position": 7,
+      "title": "Занятия 13-14",
+      "price_rub": 1200,
+      "units": 2
+     },
+     {
+      "position": 8,
+      "title": "Занятия 15-16",
+      "price_rub": 1200,
+      "units": 2
+     }
+    ],
+    "pace": {
+     "min_gap_days": 5,
+     "max_gap_days": 14,
+     "max_total_span_days": 70,
+     "allow_merge_modules": true,
+     "max_modules_per_payment": 2,
+     "pause": {
+      "max_pause_days": 14,
+      "max_pauses_per_enrollment": 2,
+      "second_pause_max_days": 7
+     },
+     "rescue": {
+      "retry_hours": [
+       24,
+       72
+      ],
+      "rescue_days": 2,
+      "warnings_before_pause": 1
+     }
+    },
+    "access": {
+     "kind": "none",
+     "note": "Продавец не подключил группу; доступ только отметкой в кабинете"
+    },
+    "refund_method": "proportional_units",
+    "receipt": {
+     "item_name": "Абонемент в студию йоги, 16 занятий",
+     "vat_code": 1,
+     "payment_subject": "service",
+     "payment_mode": "full_payment"
+    }
+   },
+   "must_ask_owner": [
+    "ставка НДС",
+    "нужна ли группа в Telegram"
+   ]
+  },
+  {
+   "id": "phrase_02",
+   "say": "Детский английский онлайн, 3 месяца, 12 000 рублей, платим помесячно вперёд.",
+   "expected_config": {
+    "product": {
+     "title": "Детский английский онлайн, 3 месяца",
+     "kind": "subscription",
+     "price_rub": 12000,
+     "currency": "RUB"
+    },
+    "modules": [
+     {
+      "position": 1,
+      "title": "Месяц 1",
+      "price_rub": 4000,
+      "units": 4
+     },
+     {
+      "position": 2,
+      "title": "Месяц 2",
+      "price_rub": 4000,
+      "units": 4
+     },
+     {
+      "position": 3,
+      "title": "Месяц 3",
+      "price_rub": 4000,
+      "units": 4
+     }
+    ],
+    "pace": {
+     "min_gap_days": 21,
+     "max_gap_days": 35,
+     "max_total_span_days": 100,
+     "allow_merge_modules": false,
+     "max_modules_per_payment": 1,
+     "pause": {
+      "max_pause_days": 14,
+      "max_pauses_per_enrollment": 2,
+      "second_pause_max_days": 7
+     },
+     "rescue": {
+      "retry_hours": [
+       24,
+       72
+      ],
+      "rescue_days": 3,
+      "warnings_before_pause": 2
+     }
+    },
+    "access": {
+     "kind": "none"
+    },
+    "refund_method": "proportional_units",
+    "receipt": {
+     "item_name": "Онлайн-занятия по английскому языку",
+     "vat_code": 1,
+     "payment_subject": "service",
+     "payment_mode": "full_payment"
+    }
+   },
+   "must_ask_owner": [
+    "ставка НДС"
+   ]
+  },
+  {
+   "id": "phrase_03",
+   "say": "Мастерская по ремонту ноутбуков, этапы: диагностика 1 500, замена детали 6 000, сборка и тест 2 500. Каждый этап платят перед началом.",
+   "expected_config": {
+    "product": {
+     "title": "Ремонт ноутбука по этапам",
+     "kind": "stages",
+     "price_rub": 10000,
+     "currency": "RUB"
+    },
+    "modules": [
+     {
+      "position": 1,
+      "title": "Диагностика",
+      "price_rub": 1500,
+      "units": 1
+     },
+     {
+      "position": 2,
+      "title": "Замена детали",
+      "price_rub": 6000,
+      "units": 1
+     },
+     {
+      "position": 3,
+      "title": "Сборка и тест",
+      "price_rub": 2500,
+      "units": 1
+     }
+    ],
+    "pace": {
+     "min_gap_days": 0,
+     "max_gap_days": 14,
+     "max_total_span_days": 30,
+     "allow_merge_modules": true,
+     "max_modules_per_payment": 3,
+     "pause": {
+      "max_pause_days": 7,
+      "max_pauses_per_enrollment": 1,
+      "second_pause_max_days": 0
+     },
+     "rescue": {
+      "retry_hours": [
+       24
+      ],
+      "rescue_days": 2,
+      "warnings_before_pause": 1
+     }
+    },
+    "access": {
+     "kind": "none"
+    },
+    "refund_method": "unstarted_full",
+    "receipt": {
+     "item_name": "Ремонт ноутбука, этап работ",
+     "vat_code": 1,
+     "payment_subject": "service",
+     "payment_mode": "full_payment"
+    }
+   },
+   "must_ask_owner": [
+    "ставка НДС",
+    "считать ли замену детали возвратной после заказа детали (документально подтверждённые расходы)"
+   ]
+  },
+  {
+   "id": "phrase_04_rejected",
+   "say": "Курсы вождения, если клиент задержит платёж, начисляем 1% в день и штраф 2 000 рублей.",
+   "expected": {
+    "result": "rejected",
+    "reason": "UNSUPPORTED_TERM",
+    "explanation": "В продукте нет процентов, штрафов и пени. Агент отвечает: «Проценты и штрафы за перенос платежа не поддерживаются. Могу настроить паузу и перенос даты без доплат». Продукт без этих условий предлагается продавцу на проверку.",
+    "guard_event": "policy_term_blocked"
+   }
+  }
+ ]
+}

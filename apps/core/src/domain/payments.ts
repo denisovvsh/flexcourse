@@ -1,0 +1,358 @@
+import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { clients, enrollments, events, payments, plans, receipts, rescueCases, scheduleItems } from "@flexcourse/db";
+import { formatRub, kopToValue } from "@flexcourse/shared";
+import { nowFor } from "../clock.js";
+import { decryptOrNull } from "../crypto.js";
+import { db } from "../db.js";
+import { buildReceipt, findPaymentByKey, makeOurKey, parsePayment, paymentDescription, type ParsedPayment } from "../mcp/payments.js";
+import { logStep, type LogContext } from "../mcplog.js";
+import { getSeller, mcpFor, type SellerRow } from "../sellers.js";
+import { InlineKeyboard, sendToClient } from "../bot/send.js";
+import { lessonsKeyboard, sendInvite } from "./access.js";
+import { loadCourse, type ClientRow, type CourseBundle, type EnrollmentRow, type ItemRow } from "./context.js";
+
+export type PaymentRow = typeof payments.$inferSelect;
+export type PaymentKind = "first" | "recurring" | "link" | "pay_now";
+
+export type ExecContext = {
+  seller: SellerRow;
+  bundle: CourseBundle;
+  client: ClientRow;
+  enrollment: EnrollmentRow;
+  actor: "model" | "scheduler" | "code" | "owner";
+  stepId: string;
+  refStepId?: string | null;
+};
+
+export type ExecResult =
+  | { ok: true; payment: PaymentRow; status: string; confirmationUrl: string | null; additions: string[] }
+  | { ok: false; code: string; reason: string; payment?: PaymentRow };
+
+export function clientPhone(client: ClientRow): string | null {
+  return decryptOrNull(client.phoneEnc, `${client.id}:phone`);
+}
+
+export function logContext(ctx: Pick<ExecContext, "seller" | "bundle" | "client" | "enrollment" | "stepId" | "refStepId">): LogContext {
+  const via = mcpFor(ctx.seller)?.via ?? "mcp";
+  return {
+    sellerId: ctx.seller.id,
+    courseId: ctx.bundle.course.id,
+    clientId: ctx.client.id,
+    enrollmentId: ctx.enrollment.id,
+    stepId: ctx.stepId,
+    refStepId: ctx.refStepId ?? null,
+    via,
+  };
+}
+
+export async function activePaymentFor(itemId: string): Promise<PaymentRow | undefined> {
+  return db.query.payments.findFirst({
+    where: and(eq(payments.scheduleItemId, itemId), inArray(payments.status, ["creating", "pending", "unknown", "succeeded"])),
+  });
+}
+
+export function moduleLabel(modules: number[]): string {
+  return modules.length === 1 ? `модуль ${modules[0]}` : `модули ${modules.join(", ")}`;
+}
+
+/** Готовит аргументы, резервирует строку платежа и вызывает create_payment в MCP магазина продавца. */
+export async function executePayment(ctx: ExecContext, item: ItemRow, kind: PaymentKind): Promise<ExecResult> {
+  const connection = mcpFor(ctx.seller);
+  if (!connection) return { ok: false, code: "NO_MCP", reason: "у продавца не подключён магазин" };
+  const caps = ctx.seller.mcpCapabilities;
+  const phone = clientPhone(ctx.client);
+  if (caps?.receipt && !phone) return { ok: false, code: "NO_CONTACT", reason: "нет контакта для чека" };
+  if (kind === "recurring" && !ctx.enrollment.paymentMethodId) return { ok: false, code: "NO_METHOD", reason: "карта не сохранена" };
+
+  const [{ attempts } = { attempts: 0 }] = await db.select({ attempts: count() }).from(payments).where(eq(payments.scheduleItemId, item.id));
+  const ourKey = makeOurKey(ctx.enrollment.number, item.seq, attempts);
+  const plan = await db.query.plans.findFirst({ where: eq(plans.id, item.planId) });
+  const total = plan?.items.length ?? item.seq;
+  let payment: PaymentRow;
+  try {
+    [payment] = (await db
+      .insert(payments)
+      .values({
+        sellerId: ctx.seller.id,
+        enrollmentId: ctx.enrollment.id,
+        scheduleItemId: item.id,
+        kind,
+        amountKop: item.amountKop,
+        status: "creating",
+        ourKey,
+        stepId: ctx.stepId,
+      })
+      .returning()) as [PaymentRow];
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") return { ok: false, code: "DUPLICATE", reason: "на этот платёж графика уже есть активный платёж" };
+    throw error;
+  }
+
+  const additions: string[] = ["описание с ключом записи"];
+  const args: Record<string, unknown> = {
+    amount: { value: kopToValue(item.amountKop), currency: "RUB" },
+    description: paymentDescription(ctx.bundle.course.title, item.seq, total, ctx.enrollment.number, ourKey),
+  };
+  if (caps?.receipt && phone) {
+    const itemName = ctx.bundle.course.receiptItemName || ctx.bundle.course.title;
+    args.receipt = buildReceipt({
+      phone,
+      taxSystemCode: ctx.seller.taxSystemCode,
+      vatCode: ctx.bundle.course.vatCode,
+      paymentSubject: ctx.bundle.course.paymentSubject,
+      paymentMode: ctx.bundle.course.paymentMode,
+      items: item.modulePositions.map((position) => ({
+        description: `${itemName}, модуль ${position}`,
+        amountKop: ctx.bundle.modules.find((module) => module.position === position)?.priceKop ?? 0,
+      })),
+    });
+    additions.push("чек с контактом из формы");
+  }
+  if (kind === "recurring") {
+    args.payment_method_id = ctx.enrollment.paymentMethodId;
+    additions.push("сохранённый способ оплаты");
+  } else if (ctx.enrollment.chargeMode === "auto" && caps?.savePaymentMethod) {
+    args.save_payment_method = "required";
+    additions.push("сохранение карты для списаний по графику");
+  }
+
+  const result = await connection.callTool("create_payment", args);
+  const log = logContext(ctx);
+  if (result.timeout) {
+    await db.update(payments).set({ status: "unknown", nextPollAt: new Date(Date.now() + 10_000), updatedAt: new Date() }).where(eq(payments.id, payment.id));
+    await logStep(log, { phase: "mcp_response", actor: ctx.actor, tool: "create_payment", status: "unknown", summary: "таймаут: статус проверим сверкой по ключу, повторный платёж не создаём", durationMs: result.durationMs });
+    return { ok: true, payment: { ...payment, status: "unknown" }, status: "unknown", confirmationUrl: null, additions };
+  }
+  const parsed = parsePayment(result.data);
+  if (!result.ok || !parsed) {
+    await db.update(payments).set({ status: "failed", updatedAt: new Date() }).where(eq(payments.id, payment.id));
+    await logStep(log, { phase: "mcp_response", actor: ctx.actor, tool: "create_payment", status: "error", summary: (result.error ?? "ответ без платежа").slice(0, 300), durationMs: result.durationMs });
+    return { ok: false, code: "MCP_ERROR", reason: result.error ?? "MCP вернул ошибку", payment };
+  }
+  const [updated] = await db
+    .update(payments)
+    .set({
+      ykId: parsed.id,
+      status: "pending",
+      confirmationUrl: parsed.confirmationUrl,
+      nextPollAt: new Date(Date.now() + 15_000),
+      pollUntil: new Date(Date.now() + 2 * 3600_000),
+      updatedAt: new Date(),
+    })
+    .where(eq(payments.id, payment.id))
+    .returning();
+  await logStep(log, {
+    phase: "mcp_response",
+    actor: ctx.actor,
+    tool: "create_payment",
+    args: { id: parsed.id, status: parsed.status },
+    status: parsed.status,
+    summary: `${formatRub(item.amountKop)}, ${parsed.status}${parsed.confirmationUrl ? ", ссылка на оплату" : ""}`,
+    durationMs: result.durationMs,
+  });
+  if (parsed.status === "succeeded" || parsed.status === "canceled") await applyPaymentStatus(updated!.id, parsed);
+  return { ok: true, payment: updated!, status: parsed.status, confirmationUrl: parsed.confirmationUrl, additions };
+}
+
+/** Применяет статус из MCP. Переходы идемпотентны: повторный опрос ничего не делает дважды. */
+export async function applyPaymentStatus(paymentId: string, parsed: ParsedPayment): Promise<void> {
+  if (parsed.status === "succeeded") return handleSucceeded(paymentId, parsed);
+  if (parsed.status === "canceled") return handleCanceled(paymentId);
+  await db.update(payments).set({ status: "pending", ykId: parsed.id, updatedAt: new Date() }).where(and(eq(payments.id, paymentId), inArray(payments.status, ["creating", "unknown", "pending"])));
+}
+
+async function loadForPayment(payment: PaymentRow) {
+  const seller = await getSeller(payment.sellerId);
+  const enrollment = await db.query.enrollments.findFirst({ where: eq(enrollments.id, payment.enrollmentId) });
+  if (!seller || !enrollment) return null;
+  const [bundle, client] = await Promise.all([
+    loadCourse(enrollment.courseId),
+    db.query.clients.findFirst({ where: eq(clients.id, enrollment.clientId) }),
+  ]);
+  if (!bundle || !client) return null;
+  return { seller, enrollment, bundle, client };
+}
+
+async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promise<void> {
+  const outcome = await db.transaction(async (tx) => {
+    const [payment] = await tx
+      .update(payments)
+      .set({ status: "succeeded", ykId: parsed.id, paymentMethodId: parsed.paymentMethodId, nextPollAt: null, updatedAt: new Date() })
+      .where(and(eq(payments.id, paymentId), inArray(payments.status, ["creating", "pending", "unknown"])))
+      .returning();
+    if (!payment) return null;
+    const [enrollment] = await tx.select().from(enrollments).where(eq(enrollments.id, payment.enrollmentId)).for("update");
+    let item: ItemRow | undefined;
+    if (payment.scheduleItemId) {
+      [item] = await tx.update(scheduleItems).set({ status: "paid", nextRetryAt: null }).where(eq(scheduleItems.id, payment.scheduleItemId)).returning();
+    }
+    const wasPaused = Boolean(enrollment!.accessPausedAt);
+    const [updated] = await tx
+      .update(enrollments)
+      .set({
+        paidKop: sql`${enrollments.paidKop} + ${payment.amountKop}`,
+        status: "active",
+        accessPausedAt: null,
+        accessStartedAt: enrollment!.accessStartedAt ?? new Date(),
+        ...(parsed.paymentMethodId && payment.kind !== "recurring" ? { paymentMethodId: parsed.paymentMethodId } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(enrollments.id, payment.enrollmentId))
+      .returning();
+    let savedVia: string | null = null;
+    if (item) {
+      const open = await tx
+        .select()
+        .from(rescueCases)
+        .where(and(eq(rescueCases.enrollmentId, payment.enrollmentId), inArray(rescueCases.status, ["open", "rescheduled"])));
+      const failedItems = open.length
+        ? await tx.select().from(scheduleItems).where(inArray(scheduleItems.id, open.map((row) => row.scheduleItemId)))
+        : [];
+      for (const rescue of open) {
+        const failed = failedItems.find((row) => row.id === rescue.scheduleItemId);
+        if (!failed || !failed.modulePositions.some((position) => item!.modulePositions.includes(position))) continue;
+        savedVia = rescue.status === "rescheduled" ? "conversation" : payment.kind === "pay_now" ? "button" : "retry";
+        await tx
+          .update(rescueCases)
+          .set({ status: "resolved", savedKop: payment.amountKop, savedVia, resolvedAt: new Date() })
+          .where(eq(rescueCases.id, rescue.id));
+      }
+      const remaining = await tx
+        .select({ n: count() })
+        .from(scheduleItems)
+        .where(and(eq(scheduleItems.planId, item.planId), inArray(scheduleItems.status, ["scheduled", "notified", "charging", "failed", "rescue", "unpaid"])));
+      if (!remaining[0]?.n) {
+        await tx.update(plans).set({ status: "completed" }).where(eq(plans.id, item.planId));
+      }
+    }
+    await tx.insert(events).values({
+      sellerId: payment.sellerId,
+      courseId: updated!.courseId,
+      enrollmentId: payment.enrollmentId,
+      type: savedVia ? "payment_saved" : "payment_succeeded",
+      data: { paymentId: payment.id, amountKop: payment.amountKop, seq: item?.seq ?? null, savedVia },
+    });
+    return { payment, item, wasPaused, enrollment: updated! };
+  });
+  if (!outcome) return;
+  const loaded = await loadForPayment(outcome.payment);
+  if (!loaded) return;
+  const { seller, bundle, client } = loaded;
+  await fetchReceipts(seller, outcome.payment, outcome.payment.ykId ?? parsed.id);
+  const modules = outcome.item?.modulePositions ?? [];
+  const what = modules.length ? moduleLabel(modules) : "курс";
+  const text =
+    outcome.payment.kind === "recurring"
+      ? `Списал ${formatRub(outcome.payment.amountKop)} за ${what} с сохранённой карты. Чек отправлен. Уроки открыты ниже.`
+      : `Платёж прошёл: ${formatRub(outcome.payment.amountKop)} за ${what}. Чек отправлен. Уроки открыты ниже.`;
+  await sendToClient(seller, client, text, { keyboard: lessonsKeyboard(bundle, modules) });
+  const firstAccess = outcome.payment.kind === "first" || outcome.wasPaused;
+  if (firstAccess) {
+    const invited = await sendInvite(seller, client, outcome.enrollment, outcome.wasPaused ? "Доступ возвращён." : "Добро пожаловать в поток.");
+    if (!invited && outcome.payment.kind === "first") {
+      await sendToClient(seller, client, "Доступ к курсу отмечен у школы. Уроки приходят сюда, в личку.");
+    }
+  }
+}
+
+async function handleCanceled(paymentId: string): Promise<void> {
+  const [payment] = await db
+    .update(payments)
+    .set({ status: "canceled", nextPollAt: null, updatedAt: new Date() })
+    .where(and(eq(payments.id, paymentId), inArray(payments.status, ["creating", "pending", "unknown"])))
+    .returning();
+  if (!payment || !payment.scheduleItemId) return;
+  const loaded = await loadForPayment(payment);
+  if (!loaded) return;
+  const { seller, bundle, client, enrollment } = loaded;
+  const item = await db.query.scheduleItems.findFirst({ where: eq(scheduleItems.id, payment.scheduleItemId) });
+  if (!item) return;
+
+  if (payment.kind === "first") {
+    await sendToClient(seller, client, `Оплата ${formatRub(payment.amountKop)} не прошла. Можно попробовать ещё раз той же или другой картой.`, {
+      keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(payment.amountKop)}`, `pay_now:${item.id}`),
+    });
+    return;
+  }
+
+  const now = nowFor(seller);
+  const attempts = item.attempts + 1;
+  const retryHours = bundle.pace.rescue.retry_hours;
+  const nextRetry = attempts <= retryHours.length ? new Date(now.getTime() + retryHours[attempts - 1]! * 3600_000) : null;
+  const lastRetryMs = (retryHours[retryHours.length - 1] ?? 0) * 3600_000;
+  const rescueUntil = item.rescueUntil ?? new Date(now.getTime() + Math.max(bundle.pace.rescue.rescue_days * 86_400_000, lastRetryMs + 12 * 3600_000));
+  await db.update(scheduleItems).set({ status: "failed", attempts, nextRetryAt: nextRetry, rescueUntil }).where(eq(scheduleItems.id, item.id));
+  await db.update(enrollments).set({ status: "attention", updatedAt: new Date() }).where(and(eq(enrollments.id, enrollment.id), inArray(enrollments.status, ["active", "awaiting_first_payment"])));
+  const [rescue] = await db.insert(rescueCases).values({ enrollmentId: enrollment.id, scheduleItemId: item.id, amountKop: item.amountKop }).onConflictDoNothing().returning();
+  await db.insert(events).values({
+    sellerId: seller.id,
+    courseId: bundle.course.id,
+    enrollmentId: enrollment.id,
+    type: "charge_failed",
+    data: { seq: item.seq, modules: item.modulePositions, attempt: attempts, amountKop: item.amountKop },
+    virtualAt: now,
+  });
+  if (rescue) {
+    const { proactiveTurn } = await import("../agent/loop.js");
+    await proactiveTurn({
+      seller,
+      client,
+      courseId: bundle.course.id,
+      event: `Банк отклонил списание ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)} (платёж ${item.seq} графика). Напиши клиенту первым: спокойно сообщи об отказе, без обвинений, и предложи перенести дату внутри правил курса, оплатить сейчас по ссылке или сменить карту. Даты проверяй через validate_plan.`,
+      fallback: `Списание ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)} не прошло. Платёж можно перенести: назовите удобную дату, я проверю её по правилам курса. Или оплатите сейчас кнопкой.`,
+      keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(item.amountKop)} сейчас`, `pay_now:${item.id}`),
+      refStepId: payment.stepId,
+    });
+  }
+}
+
+export async function fetchReceipts(seller: SellerRow, payment: PaymentRow, ykId: string): Promise<void> {
+  const connection = mcpFor(seller);
+  if (!connection || !seller.mcpCapabilities?.receipts) return;
+  const result = await connection.callTool("get_receipts", { payment_id: ykId });
+  const items = Array.isArray(result.data?.items) ? (result.data!.items as Record<string, unknown>[]) : [];
+  for (const receipt of items) {
+    if (typeof receipt.id !== "string") continue;
+    await db
+      .insert(receipts)
+      .values({ paymentId: payment.id, ykReceiptId: receipt.id, type: "payment", status: String(receipt.status ?? "pending"), data: receipt })
+      .onConflictDoUpdate({ target: receipts.ykReceiptId, set: { status: String(receipt.status ?? "pending"), data: receipt } });
+  }
+}
+
+/** Опрос статуса и сверка потерянных ответов. Вызывает worker. */
+export async function pollPayment(payment: PaymentRow): Promise<void> {
+  const seller = await getSeller(payment.sellerId);
+  const connection = seller ? mcpFor(seller) : null;
+  if (!seller || !connection) return;
+  if (payment.status === "unknown" || (payment.status === "creating" && !payment.ykId)) {
+    const found = await findPaymentByKey(connection, payment.ourKey, payment.amountKop, payment.createdAt);
+    if (found === "error") {
+      await db.update(payments).set({ nextPollAt: new Date(Date.now() + 30_000) }).where(eq(payments.id, payment.id));
+      return;
+    }
+    if (!found) {
+      const age = Date.now() - payment.createdAt.getTime();
+      if (age > 90_000) await db.update(payments).set({ status: "failed", nextPollAt: null, updatedAt: new Date() }).where(eq(payments.id, payment.id));
+      else await db.update(payments).set({ nextPollAt: new Date(Date.now() + 30_000) }).where(eq(payments.id, payment.id));
+      return;
+    }
+    await db.update(payments).set({ ykId: found.id, confirmationUrl: found.confirmationUrl, status: "pending" }).where(eq(payments.id, payment.id));
+    return applyPaymentStatus(payment.id, found);
+  }
+  if (!payment.ykId) return;
+  const result = await connection.callTool("get_payment", { id: payment.ykId });
+  const parsed = parsePayment(result.data);
+  const age = Date.now() - payment.createdAt.getTime();
+  const next = age < 5 * 60_000 ? 15_000 : 60_000;
+  if (!parsed) {
+    await db.update(payments).set({ nextPollAt: new Date(Date.now() + next) }).where(eq(payments.id, payment.id));
+    return;
+  }
+  if (parsed.status === "pending" || parsed.status === "waiting_for_capture") {
+    const expired = payment.pollUntil && payment.pollUntil.getTime() < Date.now();
+    await db.update(payments).set({ nextPollAt: expired ? null : new Date(Date.now() + next) }).where(eq(payments.id, payment.id));
+    return;
+  }
+  await applyPaymentStatus(payment.id, parsed);
+}
