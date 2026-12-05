@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { accounts, courseChats, courseModules, courses, lessons, runMigrations, sellers } from "@flexcourse/db";
 import { parsePace, rubToKop } from "@flexcourse/shared";
 import { config } from "./config.js";
-import { encrypt, hmac, randomToken } from "./crypto.js";
+import { decryptOrNull, encrypt, hmac, randomToken } from "./crypto.js";
 import { db, pool } from "./db.js";
 
 type SeedLesson = { position: number; week?: number; title: string; body: string; material_url: string; module: number };
@@ -64,16 +64,17 @@ async function ensureSeller(accountId: string, name: string, secrets: { bot?: st
   }
   const id = seller!.id;
   const patch: Partial<typeof sellers.$inferInsert> = {};
-  if (secrets.bot && !seller!.botTokenEnc) {
-    patch.botTokenEnc = encrypt(secrets.bot, `${id}:bot`);
+  const changed = (stored: string | null, aad: string, next?: string) => Boolean(next) && decryptOrNull(stored, aad) !== next;
+  if (changed(seller!.botTokenEnc, `${id}:bot`, secrets.bot)) {
+    patch.botTokenEnc = encrypt(secrets.bot!, `${id}:bot`);
     patch.botStatus = "unchecked";
   }
-  if (secrets.mcp && !seller!.mcpTokenEnc) {
-    patch.mcpTokenEnc = encrypt(secrets.mcp, `${id}:mcp`);
+  if (changed(seller!.mcpTokenEnc, `${id}:mcp`, secrets.mcp)) {
+    patch.mcpTokenEnc = encrypt(secrets.mcp!, `${id}:mcp`);
     patch.mcpStatus = "unchecked";
   }
-  if (secrets.llm && !seller!.openrouterKeyEnc) {
-    patch.openrouterKeyEnc = encrypt(secrets.llm, `${id}:llm`);
+  if (changed(seller!.openrouterKeyEnc, `${id}:llm`, secrets.llm)) {
+    patch.openrouterKeyEnc = encrypt(secrets.llm!, `${id}:llm`);
     patch.llmStatus = "unchecked";
   }
   if (Object.keys(patch).length) await db.update(sellers).set(patch).where(eq(sellers.id, id));

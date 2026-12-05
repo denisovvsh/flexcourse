@@ -36,7 +36,7 @@ export const FAKE_TOOLS: McpTool[] = [
   },
   { name: "get_payment", description: "Получить платёж", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   {
-    name: "get_payments_list",
+    name: "get_payments",
     description: "Список платежей",
     inputSchema: { type: "object", properties: { created_at_gte: { type: "string" }, status: { type: "string" }, limit: { type: "number" } } },
   },
@@ -134,7 +134,7 @@ export class FakeMcp implements McpConnection {
       const payment = this.payments.get(String(args.id));
       return payment ? envelope({ ...payment }) : envelope({ error: "not_found" }, true);
     }
-    if (name === "get_payments_list") {
+    if (name === "get_payments") {
       return envelope({ items: [...this.payments.values()].map((payment) => ({ ...payment })), next_cursor: null });
     }
     if (name === "create_refund") {

@@ -84,7 +84,7 @@ export function parsePayment(data: Record<string, unknown> | null): ParsedPaymen
 
 /** Ищет платёж по нашему ключу в описании, когда ответ create_payment потерян (таймаут). */
 export async function findPaymentByKey(connection: McpConnection, ourKey: string, amountKop: number, createdAt: Date): Promise<ParsedPayment | null | "error"> {
-  const result = await connection.callTool("get_payments_list", {
+  const result = await connection.callTool("get_payments", {
     created_at_gte: new Date(createdAt.getTime() - 2 * 60_000).toISOString(),
     limit: 100,
   });
