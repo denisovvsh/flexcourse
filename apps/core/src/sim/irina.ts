@@ -142,6 +142,7 @@ async function demoClient(seller: SellerRow): Promise<ClientRow | null> {
 }
 
 export async function startRun(seller: SellerRow, courseId: string, speed?: number): Promise<{ ok: true; runId: string } | { ok: false; reason: string }> {
+  if (!config.DEMO_MODE) return { ok: false, reason: "машина времени выключена: DEMO_MODE=false" };
   if (!seller.isDemo) return { ok: false, reason: "машина времени есть только у демо-продавца" };
   const bundle = await loadCourse(courseId);
   if (!bundle || !bundle.course.isDemo) return { ok: false, reason: "сценарий запускается только на демо-курсе" };
@@ -337,5 +338,3 @@ export async function runState(sellerId: string, courseId: string) {
     : [];
   return { run, planVersions };
 }
-
-export const SIM_ENABLED = () => config.DEMO_MODE;

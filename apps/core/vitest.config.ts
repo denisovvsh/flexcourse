@@ -20,6 +20,7 @@ export default defineConfig({
       NODE_ENV: "test",
       DATABASE_URL: testDatabaseUrl(),
       TELEGRAM_MODE: "off",
+      DEMO_MODE: "true",
       TELEGRAM_API_BASE: "http://127.0.0.1:18081",
       PII_GUARD_BASE_URL: "http://127.0.0.1:18082",
       PII_GUARD_API_KEY: "test",
