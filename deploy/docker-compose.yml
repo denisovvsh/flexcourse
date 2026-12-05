@@ -1,0 +1,51 @@
+name: flexcourse
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: flexcourse
+      POSTGRES_USER: flexcourse
+      POSTGRES_PASSWORD: flexcourse
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flexcourse -d flexcourse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.core
+    command: ["node", "--import", "tsx", "apps/core/src/migrate.ts"]
+    environment:
+      DATABASE_URL: postgres://flexcourse:flexcourse@postgres:5432/flexcourse
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.core
+    command: ["node", "--import", "tsx", "apps/core/src/main.ts"]
+    environment:
+      DATABASE_URL: postgres://flexcourse:flexcourse@postgres:5432/flexcourse
+      PORT: 3000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "3000:3000"
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.core
+    command: ["node", "--import", "tsx", "apps/core/src/worker.ts"]
+    environment:
+      DATABASE_URL: postgres://flexcourse:flexcourse@postgres:5432/flexcourse
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  pgdata: {}

@@ -1,0 +1,16 @@
+node_modules
+dist
+.output
+.nuxt
+.env
+.env.*
+!.env.example
+ssl
+*.log
+.DS_Store
+coverage
+.pnpm-store
+seed-login-token.txt
+data
+.cursor
+doc-sources

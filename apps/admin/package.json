@@ -1,0 +1,9 @@
+{
+  "name": "@flexcourse/admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "echo cabinet is served by core on /",
+    "build": "echo ok"
+  }
+}

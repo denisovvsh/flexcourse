@@ -1,0 +1,18 @@
+{
+  "name": "flexcourse",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @flexcourse/core dev",
+    "dev:admin": "pnpm --filter @flexcourse/admin dev",
+    "build": "pnpm -r --if-present build",
+    "test": "pnpm --filter @flexcourse/shared test && pnpm --filter @flexcourse/core test",
+    "db:migrate": "pnpm --filter @flexcourse/core migrate",
+    "db:seed": "pnpm --filter @flexcourse/core seed",
+    "mcp:check": "pnpm --filter @flexcourse/core mcp:check",
+    "account:create": "pnpm --filter @flexcourse/core account:create"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

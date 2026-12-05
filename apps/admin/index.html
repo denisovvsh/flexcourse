@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flexcourse</title>
+  <style>
+    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #f6f7f8; color: #141414; }
+    header, main { padding: 16px; }
+    header { display: flex; justify-content: space-between; align-items: center; background: #fff; border-bottom: 1px solid #e4e4e4; }
+    .layout { display: grid; grid-template-columns: 240px 1fr; min-height: calc(100vh - 58px); }
+    aside { background: #fff; border-right: 1px solid #e4e4e4; padding: 12px; }
+    button, input, textarea { font: inherit; }
+    button { border: 0; background: #141414; color: #fff; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+    button.ghost { background: #eee; color: #141414; }
+    input, textarea { width: 100%; box-sizing: border-box; border: 1px solid #ccc; border-radius: 8px; padding: 8px; }
+    .card { background: #fff; border: 1px solid #e4e4e4; border-radius: 12px; padding: 12px; margin: 0 0 12px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .split { display: grid; grid-template-columns: 1.2fr .8fr; gap: 12px; }
+    .muted { color: #666; }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { text-align: left; padding: 6px; border-bottom: 1px solid #eee; }
+    @media (max-width: 800px) { .layout, .split { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<header>
+  <strong>Flexcourse</strong>
+  <span id="who" class="muted">тестовые данные, тестовый магазин</span>
+</header>
+<div id="login" class="card" style="max-width:420px;margin:24px">
+  <h1>Вход</h1>
+  <input id="token" placeholder="Токен входа">
+  <p><button onclick="enter()">Войти</button></p>
+</div>
+<div id="app" class="layout" hidden>
+  <aside>
+    <button onclick="addSeller()">Добавить продавца</button>
+    <div id="sellers"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+let sellers = [];
+let current = null;
+async function api(path, options) {
+  const response = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...options });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+async function enter() {
+  await api("/api/auth/token", { method: "POST", body: JSON.stringify({ token: token.value }) });
+  login.hidden = true;
+  app.hidden = false;
+  await refresh();
+}
+async function refresh() {
+  sellers = await api("/api/sellers");
+  sellersEl.innerHTML = sellers.map((seller) => `<div class="card"><button class="ghost" onclick="openSeller('${seller.id}')">${seller.name}</button><div class="muted">${seller.botUsername || "бот не задан"}</div></div>`).join("");
+  if (current) openSeller(current);
+}
+async function addSeller() {
+  const name = prompt("Имя продавца");
+  if (!name) return;
+  const seller = await api("/api/sellers", { method: "POST", body: JSON.stringify({ name }) });
+  current = seller.id;
+  await refresh();
+}
+async function openSeller(id) {
+  current = id;
+  const seller = sellers.find((item) => item.id === id);
+  const courses = await api("/api/sellers/" + id + "/courses");
+  const clients = await api("/api/sellers/" + id + "/clients");
+  const logs = await api("/api/sellers/" + id + "/logs");
+  const payments = await api("/api/sellers/" + id + "/payments");
+  main.innerHTML = `
+    <section class="card"><h2>${seller.name}</h2>
+      <div class="row"><input id="bot" placeholder="Токен бота"><input id="shop" placeholder="Токен MCP"><input id="model" placeholder="Ключ OpenRouter"></div>
+      <p><button onclick="saveKeys()">Сохранить ключи</button> <span class="muted">${(seller.mcpTools || []).join(", ") || "возможности магазина появятся после проверки"}</span></p>
+    </section>
+    <section class="card"><h2>Добавить курс</h2>
+      <textarea id="phrase" rows="3" placeholder="Одна фраза про курс"></textarea>
+      <p><button onclick="addCourse()">Разобрать и сохранить</button></p>
+      ${courses.map((course) => `<div><strong>${course.title}</strong> · ${(course.priceKop/100).toFixed(0)} ₽ · частей ${course.modules.length}</div>`).join("")}
+    </section>
+    <section class="split">
+      <div class="card"><h2>Клиенты</h2>
+        ${clients.map((client) => `<div class="card"><strong>${client.name}</strong><div class="muted">токены ${client.tokens}</div><div>${client.messages.map((message) => `<div><b>${message.author}:</b> ${message.body}</div>`).join("")}</div><div class="row"><input id="reply-${client.id}" placeholder="Ответить в личку"><button onclick="reply('${client.id}')">Отправить</button></div></div>`).join("") || "<p class='muted'>Пока никого нет</p>"}
+      </div>
+      <div class="card"><h2>Журнал MCP</h2>
+        <table>${logs.map((log) => `<tr><td>${log.tool}</td><td>${log.actor}</td><td>${log.status}</td><td>${log.summary}</td></tr>`).join("")}</table>
+        <h2>Платежи</h2>
+        <table>${payments.map((payment) => `<tr><td>${payment.amountKop/100}</td><td>${payment.status}</td><td>${payment.moduleKey}</td></tr>`).join("")}</table>
+      </div>
+    </section>`;
+}
+async function saveKeys() {
+  await api("/api/sellers/" + current + "/secrets", { method: "POST", body: JSON.stringify({ botToken: bot.value, mcpToken: shop.value, openRouterKey: model.value }) });
+  await refresh();
+}
+async function addCourse() {
+  await api("/api/sellers/" + current + "/courses", { method: "POST", body: JSON.stringify({ phrase: phrase.value }) });
+  await refresh();
+}
+async function reply(id) {
+  await api("/api/clients/" + id + "/reply", { method: "POST", body: JSON.stringify({ text: document.getElementById("reply-" + id).value }) });
+  await refresh();
+}
+const sellersEl = document.getElementById("sellers");
+</script>
+</body>
+</html>

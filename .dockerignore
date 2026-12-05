@@ -1,0 +1,16 @@
+.git
+.cursor
+.env
+.env.*
+!.env.example
+ssl
+data
+**/node_modules
+**/.nuxt
+**/.output
+**/dist
+coverage
+*.log
+seed-login-token.txt
+doc-sources/img
+doc-sources/documentation.html

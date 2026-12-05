@@ -1,0 +1,26 @@
+{
+  "name": "@flexcourse/core",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "worker": "tsx src/worker.ts",
+    "migrate": "tsx src/migrate.ts",
+    "seed": "tsx src/seed.ts",
+    "mcp:check": "tsx src/mcp-check.ts",
+    "account:create": "tsx src/account-create.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@flexcourse/shared": "workspace:*",
+    "fastify": "^5.2.0",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}
