@@ -6,7 +6,9 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+# Один образ на migrate, seed, core и worker: seed с профилем не отстаёт от остальных после up --build.
 x-app: &app
+  image: flexcourse-app:latest
   build:
     context: ..
     dockerfile: deploy/Dockerfile.core
