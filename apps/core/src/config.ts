@@ -29,6 +29,7 @@ const Schema = z
     SITE_DOMAIN: z.string().default("flexcourse.ru"),
     PUBLIC_BASE_URL: z.string().url().default("http://127.0.0.1:3000"),
     DATABASE_URL: z.string().min(1),
+    DATABASE_HOST: optional,
     APP_ENCRYPTION_KEY: optional,
     SESSION_SECRET: optional,
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).default(14),
@@ -75,8 +76,17 @@ if (!parsed.success) {
 
 const devKey = "flexcourse-dev-only-key-not-for-production";
 
+/** В compose хост базы — имя сервиса postgres, поэтому один .env подходит и локально, и в контейнерах. */
+function databaseUrl(url: string, host?: string): string {
+  if (!host) return url;
+  const parsedUrl = new URL(url);
+  parsedUrl.hostname = host;
+  return parsedUrl.toString();
+}
+
 export const config = {
   ...parsed.data,
+  DATABASE_URL: databaseUrl(parsed.data.DATABASE_URL, parsed.data.DATABASE_HOST),
   APP_ENCRYPTION_KEY: parsed.data.APP_ENCRYPTION_KEY ?? devKey,
   SESSION_SECRET: parsed.data.SESSION_SECRET ?? `${devKey}-session`,
   isProduction: parsed.data.NODE_ENV === "production",

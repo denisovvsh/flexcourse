@@ -11,8 +11,11 @@ x-app: &app
     context: ..
     dockerfile: deploy/Dockerfile.core
   env_file: ../.env
+  # Поверх .env: в контейнерах база доступна по имени сервиса, бот работает через вебхук.
   environment:
     NODE_ENV: production
+    DATABASE_HOST: postgres
+    TELEGRAM_MODE: webhook
   restart: unless-stopped
   logging: *logging
   networks: [internal]
