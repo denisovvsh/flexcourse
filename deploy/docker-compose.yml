@@ -19,6 +19,7 @@ x-app: &app
 
 services:
   postgres:
+    container_name: flexcourse-postgres
     image: postgres:16-alpine
     env_file: ../.env
     volumes:
@@ -33,6 +34,7 @@ services:
     networks: [internal]
 
   migrate:
+    container_name: flexcourse-migrate
     <<: *app
     command: ["node", "--import", "tsx", "src/migrate.ts"]
     restart: "no"
@@ -41,6 +43,7 @@ services:
         condition: service_healthy
 
   seed:
+    container_name: flexcourse-seed
     <<: *app
     command: ["node", "--import", "tsx", "src/seed.ts"]
     restart: "no"
@@ -50,6 +53,7 @@ services:
         condition: service_completed_successfully
 
   core:
+    container_name: flexcourse-core
     <<: *app
     command: ["node", "--import", "tsx", "src/main.ts"]
     depends_on:
@@ -62,6 +66,7 @@ services:
       retries: 6
 
   worker:
+    container_name: flexcourse-worker
     <<: *app
     command: ["node", "--import", "tsx", "src/worker.ts"]
     depends_on:
@@ -71,6 +76,7 @@ services:
   # Просмотр базы. Порт открыт только на 127.0.0.1 сервера: заходить через SSH-туннель
   # ssh -L 8080:127.0.0.1:8080 <сервер>, затем http://127.0.0.1:8080 (сервер postgres, логин и пароль из POSTGRES_*).
   adminer:
+    container_name: flexcourse-adminer
     image: adminer:4
     environment:
       ADMINER_DEFAULT_SERVER: postgres
@@ -84,6 +90,7 @@ services:
     networks: [internal]
 
   caddy:
+    container_name: flexcourse-caddy
     build:
       context: ..
       dockerfile: deploy/Dockerfile.caddy
