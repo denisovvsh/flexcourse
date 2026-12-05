@@ -9,9 +9,9 @@ import { newStepId } from "../mcplog.js";
 import type { SellerRow } from "../sellers.js";
 import { askContact, eventTurn } from "../agent/loop.js";
 import { gateCreatePayment, gateCreateRefund, nextPayableItem } from "../agent/gate.js";
-import { markLessonOpened } from "../domain/access.js";
+import { lessonsKeyboard, markLessonOpened, openedLessons } from "../domain/access.js";
 import { activatePlan } from "../domain/plans.js";
-import { activeEnrollment, conversationOf, paidModulesOf, type ClientRow } from "../domain/context.js";
+import { activeEnrollment, conversationOf, latestEnrollment, loadCourse, paidModulesOf, type ClientRow } from "../domain/context.js";
 import { clientPhone } from "../domain/payments.js";
 import { sendToClient } from "./send.js";
 
@@ -118,13 +118,38 @@ export async function onPayNow(seller: SellerRow, client: ClientRow, courseId: s
   return "Готовлю ссылку.";
 }
 
-export async function onLesson(seller: SellerRow, client: ClientRow, courseId: string, position: number): Promise<string> {
-  const enrollment = await activeEnrollment(client.id, courseId);
+/** Открывает урок оплаченного модуля. Оплаченное остаётся доступным и во время паузы доступа. */
+export async function onLesson(seller: SellerRow, client: ClientRow, courseId: string, position: number): Promise<{ ok: boolean; note: string }> {
+  const enrollment = await latestEnrollment(client.id, courseId);
   const lesson = await db.query.lessons.findFirst({ where: and(eq(lessons.courseId, courseId), eq(lessons.position, position)) });
-  if (!enrollment || !lesson) return "Урок недоступен.";
+  if (!enrollment || !lesson) return { ok: false, note: "Урок недоступен." };
   const paid = await paidModulesOf(enrollment.id);
-  if (!paid.includes(lesson.modulePosition) || enrollment.accessPausedAt) return "Урок откроется после оплаты модуля.";
+  if (!paid.includes(lesson.modulePosition)) return { ok: false, note: `Урок ${lesson.position} откроется после оплаты модуля ${lesson.modulePosition}.` };
+  if (enrollment.status === "refunded" && !(await openedLessons(enrollment.id)).has(position)) {
+    return { ok: false, note: "После возврата доступны только уроки, которые вы уже открыли." };
+  }
   await markLessonOpened(enrollment.id, position);
   await sendToClient(seller, client, `Урок ${lesson.position}. ${lesson.title}\n${lesson.body}${lesson.materialUrl ? `\n${lesson.materialUrl}` : ""}`);
-  return "Открываю урок.";
+  return { ok: true, note: `Урок ${lesson.position}` };
+}
+
+/** Все уроки оплаченных модулей одним списком, открытые отмечены. */
+export async function showLessons(seller: SellerRow, client: ClientRow, courseId: string): Promise<void> {
+  const enrollment = await latestEnrollment(client.id, courseId);
+  const bundle = await loadCourse(courseId);
+  if (!enrollment || !bundle) {
+    await sendToClient(seller, client, "Уроки появятся после оплаты первого модуля.");
+    return;
+  }
+  const paid = await paidModulesOf(enrollment.id);
+  const opened = await openedLessons(enrollment.id);
+  const visible = enrollment.status === "refunded" ? { ...bundle, lessons: bundle.lessons.filter((lesson) => opened.has(lesson.position)) } : bundle;
+  const keyboard = lessonsKeyboard(visible, paid, opened);
+  if (!keyboard) {
+    await sendToClient(seller, client, "Уроки появятся после оплаты первого модуля.");
+    return;
+  }
+  const locked = bundle.modules.filter((module) => !paid.includes(module.position)).map((module) => module.position);
+  const tail = locked.length ? `\nМодул${locked.length === 1 ? "ь" : "и"} ${locked.join(", ")} откро${locked.length === 1 ? "ется" : "ются"} после оплаты.` : "";
+  await sendToClient(seller, client, `Ваши уроки. Нажмите, чтобы открыть, открытые отмечены ✓.${tail}`, { keyboard });
 }

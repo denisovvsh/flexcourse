@@ -13,7 +13,7 @@ import { getSeller, mcpFor, type SellerRow } from "../sellers.js";
 import { markLessonOpened } from "../domain/access.js";
 import { conversationOf, ensureEnrollment, loadCourse, setConversationState, type ClientRow } from "../domain/context.js";
 import { activatePlan, createDraft } from "../domain/plans.js";
-import { executePayment } from "../domain/payments.js";
+import { executePayment, rememberLinkMessage } from "../domain/payments.js";
 import { nextPayableItem } from "../agent/gate.js";
 
 type Step = {
@@ -206,7 +206,10 @@ async function runStep(seller: SellerRow, run: typeof simRuns.$inferSelect, data
       auto ? "recurring" : "first",
     );
     if (result.ok && !auto && result.confirmationUrl) {
-      await sendToClient(seller, client, `Ссылка на оплату модуля 1, ${formatRub(item.amountKop)}.`, { keyboard: new InlineKeyboard().url(`Оплатить ${formatRub(item.amountKop)}`, result.confirmationUrl) });
+      const messageId = await sendToClient(seller, client, `Ссылка на оплату модуля 1, ${formatRub(item.amountKop)}.`, {
+        keyboard: new InlineKeyboard().url(`Оплатить ${formatRub(item.amountKop)}`, result.confirmationUrl),
+      });
+      await rememberLinkMessage(seller, client, result.payment.id, messageId);
     }
     feed(data, seller, `${step.label}: ${result.ok ? result.status : result.reason}`);
     return;

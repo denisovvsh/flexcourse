@@ -22,7 +22,13 @@ import { createDraft, getPlan, markPlan, requestPlanApproval } from "../domain/p
 import { notifyOwner } from "../domain/owner.js";
 import { stateCard } from "./card.js";
 
-export type TurnUi = { keyboard?: InlineKeyboard; extra: { text: string; keyboard?: InlineKeyboard }[]; requestContact: boolean; handoff: boolean };
+export type TurnUi = {
+  keyboard?: InlineKeyboard;
+  extra: { text: string; keyboard?: InlineKeyboard }[];
+  requestContact: boolean;
+  handoff: boolean;
+  linkPaymentId?: string;
+};
 
 export type TurnContext = {
   seller: SellerRow;
@@ -79,6 +85,7 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
   if (active && active.status !== "succeeded" && active.confirmationUrl) {
     await logStep(log, { phase: "code_decision", actor: "code", tool: "create_payment", status: "rejected", summary: "на этот платёж графика уже есть активная ссылка, второй платёж не создан" });
     ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(active.amountKop)}`, active.confirmationUrl);
+    ctx.ui.linkPaymentId = active.id;
     return { ok: false, code: "DUPLICATE", reason: "ссылка на этот платёж уже есть, система покажет её кнопкой" };
   }
   const decision = reviewCreatePayment({
@@ -113,7 +120,10 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
     return { ok: false, code: result.code, reason: result.reason };
   }
   if (kind === "first" && !enrollment.consentStepId) await db.update(enrollments).set({ consentStepId: stepId }).where(eq(enrollments.id, enrollment.id));
-  if (result.confirmationUrl) ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(item!.amountKop)}`, result.confirmationUrl);
+  if (result.confirmationUrl) {
+    ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(item!.amountKop)}`, result.confirmationUrl);
+    ctx.ui.linkPaymentId = result.payment.id;
+  }
   return {
     ok: true,
     status: result.status,

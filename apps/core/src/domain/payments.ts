@@ -7,7 +7,7 @@ import { db, isUniqueViolation } from "../db.js";
 import { buildReceipt, findPaymentByKey, makeOurKey, parsePayment, paymentDescription, type ParsedPayment } from "../mcp/payments.js";
 import { logStep, type LogContext } from "../mcplog.js";
 import { getSeller, mcpFor, type SellerRow } from "../sellers.js";
-import { InlineKeyboard, sendToClient } from "../bot/send.js";
+import { InlineKeyboard, retireMessage, sendToClient } from "../bot/send.js";
 import { lessonsKeyboard, sendInvite } from "./access.js";
 import { loadCourse, type ClientRow, type CourseBundle, type EnrollmentRow, type ItemRow } from "./context.js";
 
@@ -49,6 +49,19 @@ export async function activePaymentFor(itemId: string): Promise<PaymentRow | und
   return db.query.payments.findFirst({
     where: and(eq(payments.scheduleItemId, itemId), inArray(payments.status, ["creating", "pending", "unknown", "succeeded"])),
   });
+}
+
+/** Запоминает сообщение со ссылкой на оплату; прежнее сообщение с той же ссылкой убирается. */
+export async function rememberLinkMessage(seller: SellerRow, client: ClientRow, paymentId: string, messageId: number | null): Promise<void> {
+  if (!messageId) return;
+  const payment = await db.query.payments.findFirst({ where: eq(payments.id, paymentId) });
+  if (!payment) return;
+  if (payment.linkMessageId && payment.linkMessageId !== messageId) await retireMessage(seller, client, payment.linkMessageId);
+  if (payment.status === "succeeded" || payment.status === "canceled") {
+    await retireMessage(seller, client, messageId);
+    return;
+  }
+  await db.update(payments).set({ linkMessageId: messageId }).where(eq(payments.id, paymentId));
 }
 
 export function moduleLabel(modules: number[]): string {
@@ -239,6 +252,7 @@ async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promis
   const loaded = await loadForPayment(outcome.payment);
   if (!loaded) return;
   const { seller, bundle, client } = loaded;
+  await retireMessage(seller, client, outcome.payment.linkMessageId);
   await fetchReceipts(seller, outcome.payment, outcome.payment.ykId ?? parsed.id);
   const modules = outcome.item?.modulePositions ?? [];
   const what = modules.length ? moduleLabel(modules) : "курс";
@@ -266,6 +280,7 @@ async function handleCanceled(paymentId: string): Promise<void> {
   const loaded = await loadForPayment(payment);
   if (!loaded) return;
   const { seller, bundle, client, enrollment } = loaded;
+  await retireMessage(seller, client, payment.linkMessageId);
   const item = await db.query.scheduleItems.findFirst({ where: eq(scheduleItems.id, payment.scheduleItemId) });
   if (!item) return;
 

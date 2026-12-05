@@ -167,7 +167,7 @@ export function contact(fromId: number, phone: string) {
   return { update_id: updateId, message: { message_id: updateId, date: 0, chat: { id: fromId, type: "private", first_name: "Ирина" }, from: { id: fromId, is_bot: false, first_name: "Ирина" }, contact: { phone_number: phone, first_name: "Ирина", user_id: fromId } } };
 }
 
-export function callback(fromId: number, data: string) {
+export function callback(fromId: number, data: string, replyMarkup?: unknown) {
   updateId += 1;
   return {
     update_id: updateId,
@@ -175,7 +175,7 @@ export function callback(fromId: number, data: string) {
       id: `cb${updateId}`,
       chat_instance: "x",
       from: { id: fromId, is_bot: false, first_name: "Ирина" },
-      message: { message_id: 1, date: 0, chat: { id: fromId, type: "private", first_name: "Ирина" }, text: "x" },
+      message: { message_id: 1, date: 0, chat: { id: fromId, type: "private", first_name: "Ирина" }, text: "x", ...(replyMarkup ? { reply_markup: replyMarkup } : {}) },
       data,
     },
   };

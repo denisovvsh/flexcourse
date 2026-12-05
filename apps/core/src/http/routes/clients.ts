@@ -87,8 +87,8 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/clients/:clientId/reply", async (request) => {
     const { client, seller } = await clientOf(request, (request.params as { clientId: string }).clientId);
     const { text } = z.object({ text: z.string().trim().min(1).max(3000) }).parse(request.body);
-    const delivered = await sendToClient(seller, client, text, { author: "owner" });
-    return { ok: true, delivered };
+    const messageId = await sendToClient(seller, client, text, { author: "owner" });
+    return { ok: true, delivered: messageId !== null };
   });
 
   app.post("/api/clients/:clientId/handoff", async (request) => {

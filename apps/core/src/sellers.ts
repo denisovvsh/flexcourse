@@ -12,6 +12,7 @@ export type SellerRow = typeof sellers.$inferSelect;
 export const BOT_COMMANDS = [
   { command: "start", description: "Начать" },
   { command: "my", description: "Мой график и доступ" },
+  { command: "lessons", description: "Мои уроки" },
   { command: "stop_autopay", description: "Отключить автосписания" },
   { command: "help", description: "Помощь" },
 ];

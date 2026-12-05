@@ -15,6 +15,13 @@
       "when": 1796476322150,
       "tag": "0001_account_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796480083836,
+      "tag": "0002_payment_link_message",
+      "breakpoints": true
     }
   ]
 }

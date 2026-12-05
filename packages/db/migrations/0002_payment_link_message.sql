@@ -1,0 +1,1 @@
+ALTER TABLE "payments" ADD COLUMN "link_message_id" bigint;

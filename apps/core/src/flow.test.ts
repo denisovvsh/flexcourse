@@ -145,7 +145,9 @@ describe("оплата: модель выбирает инструмент, ко
     expect(new Set(logRows.map((row) => row.stepId)).size).toBe(1);
     expect(JSON.stringify(logRows[0]!.args)).not.toContain("79000000000");
 
+    const linkIndex = telegram.calls.findIndex((call) => call.method === "sendMessage" && JSON.stringify(call.payload.reply_markup ?? {}).includes("yoomoney.ru"));
     const payment = (await db.query.payments.findFirst())!;
+    expect(payment.linkMessageId).toBe(linkIndex + 1);
     fake!.pay(payment.ykId!, "succeeded");
     await pollPayment(payment);
     const after = (await enrollmentOf(course.id))!;
@@ -155,6 +157,25 @@ describe("оплата: модель выбирает инструмент, ко
     const paid = await db.select().from(scheduleItems).where(eq(scheduleItems.status, "paid"));
     expect(paid.map((item) => item.modulePositions)).toEqual([[1]]);
     expect((await db.select().from(llmCalls)).every((row) => row.tokensIn === 100)).toBe(true);
+    expect(telegram.calls.some((call) => call.method === "deleteMessage" && Number(call.payload.message_id) === linkIndex + 1)).toBe(true);
+
+    const lessonsList = sent().find((call) => JSON.stringify(call.payload.reply_markup ?? {}).includes(`lesson:${course.id}:1`))!;
+    const lessonsMarkup = lessonsList.payload.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] };
+    expect(lessonsMarkup.inline_keyboard).toHaveLength(3);
+    await hook(seller.id, callback(IRINA, `lesson:${course.id}:1`, lessonsMarkup));
+    expect(sent().some((call) => String(call.payload.text).startsWith("Урок 1."))).toBe(true);
+    const edit = [...telegram.calls].reverse().find((call) => call.method === "editMessageReplyMarkup")!;
+    const rows = (edit.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard;
+    expect(rows).toHaveLength(3);
+    expect(rows[0]![0]!.text.startsWith("✓ ")).toBe(true);
+    expect(rows[1]![0]!.text.startsWith("✓ ")).toBe(false);
+
+    await hook(seller.id, privateText(IRINA, "/lessons"));
+    const list = JSON.stringify(lastSent()?.payload.reply_markup ?? {});
+    expect(lastSent()?.payload.text).toMatch(/Ваши уроки/);
+    expect(list).toContain("✓ Урок 1");
+    expect(list).toContain(`lesson:${course.id}:3`);
+    expect(list).not.toContain(`lesson:${course.id}:4`);
   });
 });
 

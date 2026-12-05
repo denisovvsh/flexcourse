@@ -67,15 +67,23 @@ export async function hasFreshInvite(courseId: string, enrollmentId: string): Pr
   return Boolean(row);
 }
 
-export function lessonsKeyboard(bundle: CourseBundle, modules: number[]): InlineKeyboard | undefined {
+export const OPENED_MARK = "✓ ";
+
+export function lessonsKeyboard(bundle: CourseBundle, modules: number[], opened: Set<number> = new Set()): InlineKeyboard | undefined {
   const list = bundle.lessons.filter((lesson) => modules.includes(lesson.modulePosition));
   if (!list.length) return undefined;
   const keyboard = new InlineKeyboard();
   list.forEach((lesson, index) => {
-    keyboard.text(`Урок ${lesson.position}. ${lesson.title}`.slice(0, 60), `lesson:${bundle.course.id}:${lesson.position}`);
+    const label = `${opened.has(lesson.position) ? OPENED_MARK : ""}Урок ${lesson.position}. ${lesson.title}`;
+    keyboard.text(label.slice(0, 60), `lesson:${bundle.course.id}:${lesson.position}`);
     if (index < list.length - 1) keyboard.row();
   });
   return keyboard;
+}
+
+export async function openedLessons(enrollmentId: string): Promise<Set<number>> {
+  const rows = await db.select().from(lessonProgress).where(eq(lessonProgress.enrollmentId, enrollmentId));
+  return new Set(rows.map((row) => row.lessonPosition));
 }
 
 export async function markLessonOpened(enrollmentId: string, position: number): Promise<void> {

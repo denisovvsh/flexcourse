@@ -299,6 +299,7 @@ export const payments = pgTable(
     ykId: text("yk_id"),
     confirmationUrl: text("confirmation_url"),
     paymentMethodId: text("payment_method_id"),
+    linkMessageId: bigint("link_message_id", { mode: "number" }),
     stepId: uuid("step_id"),
     nextPollAt: timestamp("next_poll_at", { withTimezone: true }),
     pollUntil: timestamp("poll_until", { withTimezone: true }),

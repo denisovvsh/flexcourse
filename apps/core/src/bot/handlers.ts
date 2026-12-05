@@ -6,9 +6,9 @@ import { formatDay } from "../clock.js";
 import { db } from "../db.js";
 import { getSeller, telegramApi, type SellerRow } from "../sellers.js";
 import { clientTurn } from "../agent/loop.js";
-import { hasFreshInvite, isAllowedMember } from "../domain/access.js";
+import { hasFreshInvite, isAllowedMember, OPENED_MARK } from "../domain/access.js";
 import { activeEnrollment, conversationOf, currentPlan, setConversationState, upsertClient, type ClientRow } from "../domain/context.js";
-import { onAcceptPlan, onConsent, onContact, onLesson, onPayNow, onRefundRequest } from "./actions.js";
+import { onAcceptPlan, onConsent, onContact, onLesson, onPayNow, onRefundRequest, showLessons } from "./actions.js";
 import { recordIncoming, sendToClient } from "./send.js";
 
 export const VOICE_REPLY = "Пока принимаю только текст. Напишите, пожалуйста, сообщением.";
@@ -182,7 +182,7 @@ export function setupHandlers(bot: Bot, sellerId: string, dedupe: boolean): void
   bot.command("help", async (ctx) => {
     const found = await context(ctx);
     if (!found) return;
-    await sendToClient(found.seller, found.client, "Я помогаю оплатить курс по модулям в удобном темпе. /my — график и доступ, /stop_autopay — отключить автосписания. Можно просто написать вопрос.");
+    await sendToClient(found.seller, found.client, "Я помогаю оплатить курс по модулям в удобном темпе. /my — график и доступ, /lessons — мои уроки, /stop_autopay — отключить автосписания. Можно просто написать вопрос.");
   });
 
   bot.command("my", async (ctx) => {
@@ -190,7 +190,17 @@ export function setupHandlers(bot: Bot, sellerId: string, dedupe: boolean): void
     if (!found) return;
     const courseId = await selectedCourse(found.seller, found.client);
     if (!courseId) return offerCourses(found.seller, found.client);
-    await sendToClient(found.seller, found.client, await statusText(found.client, courseId));
+    await sendToClient(found.seller, found.client, await statusText(found.client, courseId), {
+      keyboard: new InlineKeyboard().text("Мои уроки", `lessons:${courseId}`),
+    });
+  });
+
+  bot.command("lessons", async (ctx) => {
+    const found = await context(ctx);
+    if (!found) return;
+    const courseId = await selectedCourse(found.seller, found.client);
+    if (!courseId) return offerCourses(found.seller, found.client);
+    await showLessons(found.seller, found.client, courseId);
   });
 
   bot.command("stop_autopay", async (ctx) => {
@@ -248,14 +258,35 @@ export function setupHandlers(bot: Bot, sellerId: string, dedupe: boolean): void
       await ctx.answerCallbackQuery();
       return introduceCourse(found.seller, found.client, id);
     }
+    // Список уроков и кнопка «Мои уроки» многоразовые: клавиатуру под ними не трогаем.
+    if (action === "lessons" && id) {
+      await ctx.answerCallbackQuery().catch(() => undefined);
+      return showLessons(found.seller, found.client, id);
+    }
+    if (action === "lesson" && id && extra) {
+      const result = await onLesson(found.seller, found.client, id, Number(extra));
+      await ctx.answerCallbackQuery({ text: result.note }).catch(() => undefined);
+      if (!result.ok) return void (await sendToClient(found.seller, found.client, result.note));
+      const rows = ctx.callbackQuery.message?.reply_markup?.inline_keyboard;
+      if (rows) {
+        const marked = rows.map((row) =>
+          row.map((button) =>
+            "callback_data" in button && button.callback_data === ctx.callbackQuery.data && !button.text.startsWith(OPENED_MARK)
+              ? { ...button, text: `${OPENED_MARK}${button.text}`.slice(0, 64) }
+              : button,
+          ),
+        );
+        await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: marked } }).catch(() => undefined);
+      }
+      return;
+    }
     await ctx.answerCallbackQuery({ text: "Принято" }).catch(() => undefined);
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => undefined);
     if (action === "consent" && id) note = await onConsent(found.seller, found.client, id);
     else if (action === "accept_plan" && id) note = await onAcceptPlan(found.seller, found.client, id);
     else if (action === "refund_req" && id) note = await onRefundRequest(found.seller, found.client, id);
     else if (action === "pay_now" && courseId) note = await onPayNow(found.seller, found.client, courseId);
-    else if (action === "lesson" && id && extra) note = await onLesson(found.seller, found.client, id, Number(extra));
-    if (note && !["Согласие сохранено.", "Заявка отправлена.", "Готовлю ссылку.", "Открываю урок.", "График принят."].includes(note)) {
+    if (note && !["Согласие сохранено.", "Заявка отправлена.", "Готовлю ссылку.", "График принят."].includes(note)) {
       await sendToClient(found.seller, found.client, note);
     }
   });

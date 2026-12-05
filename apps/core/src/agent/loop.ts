@@ -9,6 +9,7 @@ import { loadPiiState, protect, recordPiiEvent, restore, savePiiState } from "..
 import { openRouterKey, type SellerRow } from "../sellers.js";
 import { conversationOf, ensureEnrollment, loadCourse, timezoneOf, type ClientRow } from "../domain/context.js";
 import { notifyOwner } from "../domain/owner.js";
+import { rememberLinkMessage } from "../domain/payments.js";
 import { stateCard } from "./card.js";
 import { runTool, type TurnContext, type TurnUi } from "./gate.js";
 import { systemPrompt } from "./prompt.js";
@@ -128,7 +129,8 @@ async function modelLoop(ctx: TurnContext, key: string, piiState: unknown, trigg
 }
 
 async function deliver(ctx: TurnContext, text: string, tagged: string | null): Promise<void> {
-  await sendToClient(ctx.seller, ctx.client, text, { keyboard: ctx.ui.keyboard, bodyProtected: tagged });
+  const messageId = await sendToClient(ctx.seller, ctx.client, text, { keyboard: ctx.ui.keyboard, bodyProtected: tagged });
+  if (ctx.ui.linkPaymentId) await rememberLinkMessage(ctx.seller, ctx.client, ctx.ui.linkPaymentId, messageId);
   for (const extra of ctx.ui.extra) await sendToClient(ctx.seller, ctx.client, extra.text, { keyboard: extra.keyboard });
   if (ctx.ui.requestContact) await askContact(ctx.seller, ctx.client);
 }

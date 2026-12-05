@@ -9,7 +9,7 @@ import { newStepId } from "../mcplog.js";
 import type { SellerRow } from "../sellers.js";
 import { pauseAccess } from "../domain/access.js";
 import { loadCourse, timezoneOf, type ClientRow, type EnrollmentRow, type ItemRow } from "../domain/context.js";
-import { activePaymentFor, executePayment, moduleLabel, pollPayment } from "../domain/payments.js";
+import { activePaymentFor, executePayment, moduleLabel, pollPayment, rememberLinkMessage } from "../domain/payments.js";
 
 export async function pollDuePayments(): Promise<void> {
   const due = await db
@@ -76,9 +76,10 @@ async function charge(seller: SellerRow, row: Row, retry: boolean): Promise<void
     const text = auto
       ? `Банк попросил подтвердить списание ${formatRub(row.item.amountKop)} за ${moduleLabel(row.item.modulePositions)} по графику. Подтвердите по кнопке, это займёт минуту.`
       : `Сегодня платёж по графику: ${formatRub(row.item.amountKop)} за ${moduleLabel(row.item.modulePositions)}. Оплатить можно по кнопке.`;
-    await sendToClient(seller, row.client, text, {
+    const messageId = await sendToClient(seller, row.client, text, {
       keyboard: new InlineKeyboard().url(auto ? "Подтвердить оплату" : `Оплатить ${formatRub(row.item.amountKop)}`, result.confirmationUrl),
     });
+    await rememberLinkMessage(seller, row.client, result.payment.id, messageId);
   }
 }
 
@@ -99,7 +100,7 @@ async function processSeller(seller: SellerRow): Promise<void> {
         : `Напоминаю: ${formatDay(item.dueDate)} платёж ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)}. В этот день пришлю ссылку.`;
       if (await transition(item.id, ["scheduled"], "notified", { notifiedAt: new Date() })) {
         const delivered = await sendToClient(seller, row.client, text);
-        if (!delivered) await db.insert(events).values({ sellerId: seller.id, courseId: enrollment.courseId, enrollmentId: enrollment.id, type: "notice_not_delivered", data: { seq: item.seq }, virtualAt: now });
+        if (delivered === null) await db.insert(events).values({ sellerId: seller.id, courseId: enrollment.courseId, enrollmentId: enrollment.id, type: "notice_not_delivered", data: { seq: item.seq }, virtualAt: now });
       }
       continue;
     }

@@ -9,11 +9,11 @@ import { startPollingAll, stopAll } from "./bot/registry.js";
 const app = await buildServer();
 await app.listen({ port: config.PORT, host: "0.0.0.0" });
 
-/** После деплоя или seed: вебхук с секретом и возможности магазина настраиваются без ручной кнопки. */
+/** После деплоя или seed: вебхук с секретом, меню команд и возможности магазина настраиваются без ручной кнопки. */
 async function initSellers(): Promise<void> {
   const rows = await db.select().from(sellers).where(or(isNotNull(sellers.botTokenEnc), isNotNull(sellers.mcpTokenEnc)));
   for (const seller of rows) {
-    if (seller.botTokenEnc && config.TELEGRAM_MODE !== "off" && seller.botStatus !== "ok") {
+    if (seller.botTokenEnc && config.TELEGRAM_MODE !== "off") {
       const result = await checkBot(seller);
       app.log.info({ sellerId: seller.id, ok: result.ok, detail: result.detail }, "проверка бота");
     }

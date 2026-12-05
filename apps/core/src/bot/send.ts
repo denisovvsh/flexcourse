@@ -12,19 +12,19 @@ export type SendOptions = {
   record?: boolean;
 };
 
-/** Сообщение клиенту в личку бота продавца. В группу бот не пишет никогда. */
-export async function sendToClient(seller: SellerRow, client: ClientRow, text: string, options: SendOptions = {}): Promise<boolean> {
+/** Сообщение клиенту в личку бота продавца. В группу бот не пишет никогда. Возвращает id сообщения в Telegram или null. */
+export async function sendToClient(seller: SellerRow, client: ClientRow, text: string, options: SendOptions = {}): Promise<number | null> {
   const body = text.trim().slice(0, 3900);
-  if (!body) return false;
-  let delivered = false;
+  if (!body) return null;
+  let messageId: number | null = null;
   const api = client.tgUserId > 0 ? telegramApi(seller) : null;
   if (api && !client.isBlocked) {
     try {
-      await api.sendMessage(client.tgUserId, body, {
+      const sent = await api.sendMessage(client.tgUserId, body, {
         link_preview_options: { is_disabled: true },
         ...(options.keyboard ? { reply_markup: options.keyboard } : {}),
       });
-      delivered = true;
+      messageId = sent.message_id;
     } catch (error) {
       if (error instanceof GrammyError && error.error_code === 403) {
         await db.update(clients).set({ isBlocked: true }).where(eq(clients.id, client.id));
@@ -41,7 +41,18 @@ export async function sendToClient(seller: SellerRow, client: ClientRow, text: s
       bodyProtected: options.bodyProtected ?? null,
     });
   }
-  return delivered;
+  return messageId;
+}
+
+/** Убирает сообщение со ссылкой на оплату: удалить можно 48 часов, позже снимаем кнопку. */
+export async function retireMessage(seller: SellerRow, client: ClientRow, messageId: number | null): Promise<void> {
+  const api = client.tgUserId > 0 ? telegramApi(seller) : null;
+  if (!api || !messageId) return;
+  try {
+    await api.deleteMessage(client.tgUserId, messageId);
+  } catch {
+    await api.editMessageReplyMarkup(client.tgUserId, messageId, { reply_markup: { inline_keyboard: [] } }).catch(() => undefined);
+  }
 }
 
 export async function recordIncoming(seller: SellerRow, client: ClientRow, text: string, bodyProtected?: string | null): Promise<void> {
