@@ -8,6 +8,13 @@
 - `POST /api/auth/logout` → `{ ok }`
 - `GET /api/me` → `{ id, name, timezone, ownerTgId }`
 
+## Приглашение клиента в свой кабинет
+
+- `GET /api/invites` → `[{ id, name, status ("active" | "used" | "expired"), createdAt, expiresAt, usedAt }]` — приглашения этого аккаунта
+- `POST /api/invites` `{ name }` → `{ link, expiresAt }`: одноразовая ссылка `${PUBLIC_BASE_URL}/join/<код>` на 7 дней, в базе только HMAC кода
+- `GET /api/join/:code` (без входа) → `{ name, expiresAt }`; использованная или просроченная ссылка — 410 `INVITE_GONE`
+- `POST /api/join/:code` (без входа) `{ name }` → `{ account, token }`: создаёт отдельный аккаунт, ставит cookie сессии и один раз возвращает токен входа нового клиента. Лимит 10 запросов в минуту
+
 ## Продавцы
 
 - `GET /api/sellers` → `Seller[]`

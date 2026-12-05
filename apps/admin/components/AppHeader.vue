@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const session = useSession();
+const inviteOpen = ref(false);
 </script>
 
 <template>
@@ -8,6 +9,9 @@ const session = useSession();
       <AppLogo />
       <TestDataBadge />
       <div class="ml-auto flex shrink-0 items-center gap-2">
+        <UButton color="gray" variant="ghost" size="sm" icon="i-heroicons-plus" @click="inviteOpen = true">
+          <span class="hidden sm:inline">Пригласить клиента</span>
+        </UButton>
         <UButton to="/metrics" color="gray" variant="ghost" size="sm">Метрики</UButton>
         <span v-if="session.account.value" class="hidden truncate text-sm text-gray-500 md:inline">
           {{ session.account.value.name }}
@@ -17,5 +21,6 @@ const session = useSession();
         </UButton>
       </div>
     </div>
+    <InviteClientModal v-model="inviteOpen" />
   </header>
 </template>

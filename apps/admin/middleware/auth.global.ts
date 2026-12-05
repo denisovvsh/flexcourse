@@ -1,4 +1,6 @@
 export default defineNuxtRouteMiddleware(async (to) => {
+  if (to.path.startsWith("/join/")) return;
+
   const session = useSession();
   if (!session.checked.value) await session.load();
 

@@ -1,5 +1,5 @@
 import { and, eq, gt } from "drizzle-orm";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { accounts, courses, sellers, sessions } from "@flexcourse/db";
 import { config } from "../config.js";
@@ -50,6 +50,19 @@ export async function courseOf(request: FastifyRequest, courseId: string) {
   return { course, seller };
 }
 
+export async function startSession(reply: FastifyReply, accountId: string): Promise<void> {
+  const token = randomToken(32);
+  const expiresAt = new Date(Date.now() + config.SESSION_TTL_DAYS * 86_400_000);
+  await db.insert(sessions).values({ accountId, tokenHash: hmac(token), expiresAt });
+  reply.setCookie(COOKIE, token, {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: config.isProduction,
+    expires: expiresAt,
+  });
+}
+
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     "/api/auth/login",
@@ -59,16 +72,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       if (!body.success) throw new HttpError(401, "BAD_TOKEN", "Токен не подошёл");
       const account = await db.query.accounts.findFirst({ where: eq(accounts.loginTokenHash, hmac(body.data.token.trim())) });
       if (!account) throw new HttpError(401, "BAD_TOKEN", "Токен не подошёл");
-      const token = randomToken(32);
-      const expiresAt = new Date(Date.now() + config.SESSION_TTL_DAYS * 86_400_000);
-      await db.insert(sessions).values({ accountId: account.id, tokenHash: hmac(token), expiresAt });
-      reply.setCookie(COOKIE, token, {
-        path: "/",
-        httpOnly: true,
-        sameSite: "lax",
-        secure: config.isProduction,
-        expires: expiresAt,
-      });
+      await startSession(reply, account.id);
       return { id: account.id, name: account.name, timezone: account.timezone };
     },
   );

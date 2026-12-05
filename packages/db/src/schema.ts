@@ -39,6 +39,17 @@ export const sessions = pgTable("sessions", {
   createdAt: createdAt(),
 });
 
+export const accountInvites = pgTable("account_invites", {
+  id: id(),
+  createdBy: uuid("created_by").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  codeHash: text("code_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  usedBy: uuid("used_by").references(() => accounts.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
 export type DemoClock = { anchorReal: string; anchorVirtual: string; speed: number; paused: boolean };
 export type McpCapabilities = {
   tools: string[];
