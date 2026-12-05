@@ -71,5 +71,8 @@ export function useApi() {
     post: <T>(path: string, body: unknown = {}, options?: ApiRequestOptions) => request<T>("POST", path, body, options),
     put: <T>(path: string, body: unknown, options?: ApiRequestOptions) => request<T>("PUT", path, body, options),
     patch: <T>(path: string, body: unknown, options?: ApiRequestOptions) => request<T>("PATCH", path, body, options),
+    del: <T>(path: string, options?: ApiRequestOptions) => request<T>("DELETE", path, undefined, options),
+    /** Файл телом запроса как есть, Content-Type берётся из blob.type. */
+    upload: <T>(path: string, blob: Blob, options?: ApiRequestOptions) => request<T>("PUT", path, blob, options),
   };
 }

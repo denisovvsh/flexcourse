@@ -27,6 +27,15 @@ async function submit() {
     loading.value = false;
   }
 }
+
+/** Вход по ссылке /login#token=…: часть после # не уходит на сервер и в логи, из адресной строки токен убирается сразу. */
+onMounted(() => {
+  const match = /^#token=([^&]+)/.exec(window.location.hash);
+  if (!match) return;
+  history.replaceState(history.state, "", window.location.pathname + window.location.search);
+  token.value = decodeURIComponent(match[1]!);
+  void submit();
+});
 </script>
 
 <template>

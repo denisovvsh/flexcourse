@@ -22,6 +22,27 @@
       "when": 1796480083836,
       "tag": "0002_payment_link_message",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796483885254,
+      "tag": "0003_item_refunded",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796486571386,
+      "tag": "0004_pay_by_lessons",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796487491711,
+      "tag": "0005_course_covers",
+      "breakpoints": true
     }
   ]
 }

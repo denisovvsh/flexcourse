@@ -22,6 +22,8 @@ export type PlanItem = { seq: number; dueDate: string; modules: number[]; amount
 export type ValidatePlanInput = {
   modules: { position: number; priceKop: number }[];
   paidModules: number[];
+  /** Удержано при прошлом возврате за пройденное: засчитывается в модули по порядку. */
+  creditKop?: number;
   items: DraftItem[];
   pace: PacePolicy;
   today: string;
@@ -40,7 +42,36 @@ export type ValidatePlanResult = {
   totalKop: number;
   shiftDays: number;
   countsAsPause: boolean;
+  credit: CreditSplit;
 };
+
+export type CreditSplit = {
+  /** Оплаченные модули вместе с модулями, которые зачёт покрыл целиком. */
+  paid: number[];
+  covered: number[];
+  /** Модуль, цена которого уменьшается на остаток зачёта. */
+  discount: { position: number; kop: number } | null;
+};
+
+/**
+ * Раскладывает зачёт по модулям по порядку. Модуль, уже оплаченный по графику, забирает свою часть зачёта:
+ * так зачёт не применяется второй раз после того, как доплата за модуль прошла.
+ */
+export function applyCredit(modules: { position: number; priceKop: number }[], paidModules: number[], creditKop: number): CreditSplit {
+  const paid = new Set(paidModules);
+  const covered: number[] = [];
+  let discount: CreditSplit["discount"] = null;
+  let left = Math.max(0, creditKop);
+  for (const module of [...modules].sort((a, b) => a.position - b.position)) {
+    if (left <= 0) break;
+    const take = Math.min(left, module.priceKop);
+    left -= take;
+    if (paid.has(module.position)) continue;
+    if (take === module.priceKop) covered.push(module.position);
+    else discount = { position: module.position, kop: take };
+  }
+  return { paid: [...new Set([...paidModules, ...covered])].sort((a, b) => a - b), covered, discount };
+}
 
 const MAX_ITEMS = 24;
 
@@ -48,7 +79,9 @@ export function validatePlan(input: ValidatePlanInput): ValidatePlanResult {
   const violations: Violation[] = [];
   const hard = (code: ViolationCode, message: string) => violations.push({ code, severity: "hard", message });
   const soft = (code: ViolationCode, message: string) => violations.push({ code, severity: "soft", message });
+  const credit = applyCredit(input.modules, input.paidModules, input.creditKop ?? 0);
   const prices = new Map(input.modules.map((module) => [module.position, module.priceKop]));
+  if (credit.discount) prices.set(credit.discount.position, prices.get(credit.discount.position)! - credit.discount.kop);
   const pace = input.pace;
 
   const done = (normalized: PlanItem[], shiftDays = 0, countsAsPause = false): ValidatePlanResult => {
@@ -61,6 +94,7 @@ export function validatePlan(input: ValidatePlanInput): ValidatePlanResult {
       totalKop: normalized.reduce((sum, item) => sum + item.amountKop, 0),
       shiftDays,
       countsAsPause,
+      credit,
     };
   };
 
@@ -89,7 +123,7 @@ export function validatePlan(input: ValidatePlanInput): ValidatePlanResult {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([dueDate, modules]) => ({ dueDate, modules: [...modules].sort((a, b) => a - b) }));
 
-  const paid = new Set(input.paidModules);
+  const paid = new Set(credit.paid);
   const unpaid = input.modules.map((module) => module.position).filter((position) => !paid.has(position));
   const seen = new Map<number, number>();
   for (const item of sorted) {

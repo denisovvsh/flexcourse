@@ -1,0 +1,141 @@
+{
+  "meta": {
+    "note": "Второй курс Анны Соколовой: выбор курса в боте. Правила темпа и возврата — как у курса ЕГЭ."
+  },
+  "course": {
+    "delivery": "chat_and_lessons",
+    "receipt_model": "full_payment",
+    "unit": "module",
+    "code": "oge-math",
+    "title": "ОГЭ по математике: спокойно на «5»",
+    "description": "Группа до 10 человек. 8 уроков в записи и разбор в чате. Четыре модуля по 3 000 ₽, оплата перед открытием модуля.",
+    "price_rub": 12000,
+    "duration_weeks": 6,
+    "item_name": "Курс подготовки к ОГЭ по математике",
+    "modules": [
+      {
+        "position": 1,
+        "title": "Блок 1",
+        "price_rub": 3000
+      },
+      {
+        "position": 2,
+        "title": "Блок 2",
+        "price_rub": 3000
+      },
+      {
+        "position": 3,
+        "title": "Блок 3",
+        "price_rub": 3000
+      },
+      {
+        "position": 4,
+        "title": "Блок 4",
+        "price_rub": 3000
+      }
+    ],
+    "lessons": [
+      {
+        "position": 1,
+        "week": 1,
+        "title": "Числа и вычисления",
+        "body": "Дроби, степени и проценты без ошибок. 10 задач из первой части.",
+        "material_url": "https://example.ru/oge/1",
+        "module": 1
+      },
+      {
+        "position": 2,
+        "week": 1,
+        "title": "Уравнения",
+        "body": "Линейные и квадратные уравнения: быстрый способ и проверка.",
+        "material_url": "https://example.ru/oge/2",
+        "module": 1
+      },
+      {
+        "position": 3,
+        "week": 2,
+        "title": "Неравенства и системы",
+        "body": "Решаем неравенства и системы, отмечаем ответ на прямой.",
+        "material_url": "https://example.ru/oge/3",
+        "module": 2
+      },
+      {
+        "position": 4,
+        "week": 3,
+        "title": "Функции и графики",
+        "body": "Читаем графики и подбираем формулу: задание 11.",
+        "material_url": "https://example.ru/oge/4",
+        "module": 2
+      },
+      {
+        "position": 5,
+        "week": 4,
+        "title": "Геометрия: треугольники",
+        "body": "Подобие, теорема Пифагора и площадь треугольника.",
+        "material_url": "https://example.ru/oge/5",
+        "module": 3
+      },
+      {
+        "position": 6,
+        "week": 4,
+        "title": "Геометрия: окружность",
+        "body": "Углы, касательные и вписанные фигуры.",
+        "material_url": "https://example.ru/oge/6",
+        "module": 3
+      },
+      {
+        "position": 7,
+        "week": 5,
+        "title": "Задачи второй части",
+        "body": "Разбираем задания 20–22 с полным оформлением.",
+        "material_url": "https://example.ru/oge/7",
+        "module": 4
+      },
+      {
+        "position": 8,
+        "week": 6,
+        "title": "Пробный вариант",
+        "body": "Решаем вариант целиком на время, разбор в чате группы.",
+        "material_url": "https://example.ru/oge/8",
+        "module": 4
+      }
+    ]
+  },
+  "policies": {
+    "pace": {
+      "source_text": "Шесть модулей по 4 000 рублей, оплата перед открытием модуля. Первый модуль сразу. Между платежами от 3 до 21 дня, весь курс не дольше 100 дней. Можно оплатить до трёх модулей сразу. Паузу или перенос платежа можно взять без меня до 21 дня, три раза за курс. Предел: пауза до 45 дней, всего до 140 дней, пять пауз. Если списание не прошло, повтор через сутки и через 72 часа, два дня ожидания, одно предупреждение, потом доступ на паузу до оплаты. Процентов и штрафов нет.",
+      "policy_expected": {
+        "min_gap_days": 3,
+        "max_gap_days": 21,
+        "max_total_span_days": 100,
+        "first_payment_max_delay_days": 7,
+        "allow_merge_modules": true,
+        "max_modules_per_payment": 3,
+        "pause": {
+          "max_pause_days": 21,
+          "max_pauses_per_enrollment": 3,
+          "second_pause_max_days": 21
+        },
+        "rescue": {
+          "retry_hours": [
+            24,
+            72
+          ],
+          "rescue_days": 2,
+          "warnings_before_pause": 1
+        },
+        "owner_limits": {
+          "max_pause_days": 45,
+          "max_total_span_days": 140,
+          "max_pauses": 5
+        }
+      }
+    },
+    "refund": {
+      "policy_expected": {
+        "method": "proportional_lessons",
+        "unopened_modules_full_refund": true
+      }
+    }
+  }
+}

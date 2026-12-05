@@ -4,6 +4,7 @@ import {
   bigserial,
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -21,6 +22,7 @@ const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
 const kop = (name: string) => bigint(name, { mode: "number" });
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 
 export const accounts = pgTable("accounts", {
   id: id(),
@@ -94,7 +96,6 @@ export const courses = pgTable(
     title: text("title").notNull(),
     description: text("description").notNull().default(""),
     story: text("story").notNull().default(""),
-    coverUrl: text("cover_url"),
     priceKop: kop("price_kop").notNull(),
     durationWeeks: integer("duration_weeks").notNull().default(8),
     delivery: text("delivery").notNull().default("chat_and_lessons"),
@@ -135,9 +136,21 @@ export const lessons = pgTable(
     title: text("title").notNull(),
     body: text("body").notNull().default(""),
     materialUrl: text("material_url"),
+    isFree: boolean("is_free").notNull().default(false),
   },
   (t) => [uniqueIndex("lessons_pos_uq").on(t.courseId, t.position)],
 );
+
+/** Обложка курса, уже обрезанная в кабинете: JPEG от 640×360 до 1280×720. Отдельно от курса, чтобы картинка не читалась с каждым запросом курса. */
+export const courseCovers = pgTable("course_covers", {
+  courseId: uuid("course_id").primaryKey().references(() => courses.id, { onDelete: "cascade" }),
+  image: bytea("image").notNull(),
+  width: integer("width").notNull(),
+  height: integer("height").notNull(),
+  /** file_id фото у бота продавца: повторно файл в Telegram не загружается. */
+  tgFileId: text("tg_file_id"),
+  updatedAt: updatedAt(),
+});
 
 export const courseChats = pgTable("course_chats", {
   courseId: uuid("course_id").primaryKey().references(() => courses.id, { onDelete: "cascade" }),
@@ -266,6 +279,8 @@ export const scheduleItems = pgTable(
     seq: integer("seq").notNull(),
     modulePositions: integer("module_positions").array().notNull(),
     amountKop: kop("amount_kop").notNull(),
+    /** Внесено по этому пункту покупками уроков; плановое списание берёт остаток. */
+    paidKop: kop("paid_kop").notNull().default(0),
     dueDate: date("due_date", { mode: "string" }).notNull(),
     status: text("status").notNull().default("scheduled"),
     notifiedAt: timestamp("notified_at", { withTimezone: true }),
@@ -280,7 +295,7 @@ export const scheduleItems = pgTable(
     index("schedule_items_due_idx").on(t.status, t.dueDate),
     check(
       "schedule_items_status_chk",
-      sql`${t.status} in ('scheduled','notified','charging','paid','failed','rescue','unpaid','carried','cancelled')`,
+      sql`${t.status} in ('scheduled','notified','charging','paid','failed','rescue','unpaid','carried','cancelled','refunded')`,
     ),
   ],
 );
@@ -307,9 +322,10 @@ export const payments = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    // Один платёж в обработке на пункт графика; успешных может быть несколько, когда пункт оплачивают по урокам.
     uniqueIndex("payments_active_uq")
       .on(t.scheduleItemId)
-      .where(sql`${t.status} in ('creating','pending','unknown','succeeded')`),
+      .where(sql`${t.status} in ('creating','pending','unknown')`),
     check("payments_status_chk", sql`${t.status} in ('creating','pending','succeeded','canceled','unknown','failed')`),
     check("payments_amount_pos", sql`${t.amountKop} > 0`),
   ],

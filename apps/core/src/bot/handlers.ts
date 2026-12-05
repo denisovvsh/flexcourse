@@ -1,15 +1,15 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { type Bot, type Context, InlineKeyboard } from "grammy";
-import { consents, courseChats, courses, enrollments, events, inviteLinks, tgUpdates } from "@flexcourse/db";
+import { consents, courseChats, courseModules, courses, enrollments, events, inviteLinks, tgUpdates } from "@flexcourse/db";
 import { formatRub } from "@flexcourse/shared";
 import { formatDay } from "../clock.js";
 import { db } from "../db.js";
 import { getSeller, telegramApi, type SellerRow } from "../sellers.js";
 import { clientTurn } from "../agent/loop.js";
 import { hasFreshInvite, isAllowedMember, OPENED_MARK } from "../domain/access.js";
-import { activeEnrollment, conversationOf, currentPlan, setConversationState, upsertClient, type ClientRow } from "../domain/context.js";
-import { onAcceptPlan, onConsent, onContact, onLesson, onPayNow, onRefundRequest, showLessons } from "./actions.js";
-import { recordIncoming, sendToClient } from "./send.js";
+import { activeEnrollment, conversationOf, currentPlan, dueKop, latestEnrollment, setConversationState, upsertClient, type ClientRow } from "../domain/context.js";
+import { offerDefaultPlan, onAcceptPlan, onBuy, onConsent, onContact, onLesson, onPayNow, onRefundRequest, RETURN_HINT, showLessons } from "./actions.js";
+import { recordIncoming, sendCover, sendToClient } from "./send.js";
 
 export const VOICE_REPLY = "Пока принимаю только текст. Напишите, пожалуйста, сообщением.";
 
@@ -27,17 +27,11 @@ async function sellerCourses(sellerId: string) {
     .orderBy(asc(courses.createdAt));
 }
 
-async function introduceCourse(seller: SellerRow, client: ClientRow, courseId: string): Promise<void> {
+async function introduceCourse(seller: SellerRow, client: ClientRow, courseId: string, options: { cover?: boolean } = {}): Promise<void> {
   const course = await db.query.courses.findFirst({ where: eq(courses.id, courseId) });
   if (!course) return;
   await setConversationState(client.id, { courseId });
-  const modules = await db.query.courseModules.findMany({ where: (table, { eq: equal }) => equal(table.courseId, courseId), orderBy: (table, { asc: up }) => [up(table.position)] });
-  const list = modules.map((module) => `${module.position}. ${module.title}: ${formatRub(module.priceKop)}`).join("\n");
-  await sendToClient(
-    seller,
-    client,
-    `«${course.title}»\n${course.description}\n\nЦена ${formatRub(course.priceKop)}, ${modules.length} модул${modules.length === 1 ? "ь" : modules.length < 5 ? "я" : "ей"}:\n${list}\n\nМодуль оплачивается перед открытием: первый сразу, остальные в вашем темпе внутри правил курса. Без процентов и штрафов. Как вам удобно по датам?`,
-  );
+  await offerDefaultPlan(seller, client, courseId, options);
 }
 
 async function selectedCourse(seller: SellerRow, client: ClientRow): Promise<string | null> {
@@ -57,22 +51,40 @@ async function offerCourses(seller: SellerRow, client: ClientRow): Promise<void>
     await sendToClient(seller, client, "Курсы скоро появятся. Напишите позже.");
     return;
   }
-  const keyboard = new InlineKeyboard();
-  list.forEach((course, index) => {
-    keyboard.text(course.title.slice(0, 60), `course:${course.id}`);
-    if (index < list.length - 1) keyboard.row();
-  });
-  await sendToClient(seller, client, `Здравствуйте! Я помощник «${seller.name}». Расскажу про курс и подберу удобный график оплаты. Какой курс вас интересует?`, { keyboard });
+  await sendToClient(
+    seller,
+    client,
+    `Здравствуйте! Я помощник «${seller.name}». Выберите курс — сразу пришлю график оплаты по правилам курса. Платить можно частями, хоть по одному уроку.`,
+    { bodyProtected: `Бот предложил выбрать курс: ${list.map((course) => `«${course.title}»`).join(", ")}.` },
+  );
+  for (const course of list) {
+    const [{ modules } = { modules: 0 }] = await db.select({ modules: count() }).from(courseModules).where(eq(courseModules.courseId, course.id));
+    const parts = `${modules} модул${modules === 1 ? "ь" : modules > 1 && modules < 5 ? "я" : "ей"}`;
+    const caption = `«${course.title}»\n${course.description}\n\n${formatRub(course.priceKop)} · ${parts} · ${course.durationWeeks} нед.`;
+    const keyboard = new InlineKeyboard().text("Выбрать этот курс", `course:${course.id}`);
+    if (!(await sendCover(seller, client, course.id, caption, { keyboard }))) await sendToClient(seller, client, caption, { keyboard });
+  }
 }
 
 async function statusText(client: ClientRow, courseId: string): Promise<string> {
-  const enrollment = await activeEnrollment(client.id, courseId);
-  if (!enrollment) return "Записи на курс пока нет. Напишите, как вам удобно платить, и я подберу график.";
+  const enrollment = await latestEnrollment(client.id, courseId);
+  if (enrollment?.status === "refunded") {
+    return `Запись №${enrollment.number}: возврат ${formatRub(enrollment.refundedKop)} оформлен, открытые уроки остаются у вас (/lessons). ${RETURN_HINT}`;
+  }
+  if (!enrollment || ["cancelled", "completed"].includes(enrollment.status)) return "Записи на курс пока нет. Напишите, как вам удобно платить, и я подберу график.";
   const plan = await currentPlan(enrollment);
-  const lines = [`Запись №${enrollment.number}. Оплачено ${formatRub(enrollment.paidKop)}.`];
+  const paid = enrollment.refundedKop
+    ? `Оплачено ${formatRub(enrollment.paidKop - enrollment.refundedKop)} с учётом возврата ${formatRub(enrollment.refundedKop)}.`
+    : `Оплачено ${formatRub(enrollment.paidKop)}.`;
+  const lines = [`Запись №${enrollment.number}. ${paid}`];
   if (plan) {
     for (const item of plan.items.filter((row) => row.status !== "carried")) {
-      lines.push(`${formatDay(item.dueDate)}: ${item.modulePositions.length === 1 ? `модуль ${item.modulePositions[0]}` : `модули ${item.modulePositions.join(", ")}`}, ${formatRub(item.amountKop)}, ${item.status === "paid" ? "оплачен" : item.status === "failed" ? "не прошёл" : "по графику"}`);
+      const what = item.modulePositions.length === 1 ? `модуль ${item.modulePositions[0]}` : `модули ${item.modulePositions.join(", ")}`;
+      const state =
+        item.status === "paid"
+          ? `${formatRub(item.amountKop)}, оплачен`
+          : `${formatRub(dueKop(item))}${item.paidKop ? ` (уже внесено ${formatRub(item.paidKop)})` : ""}, ${item.status === "failed" ? "не прошёл" : "по графику"}`;
+      lines.push(`${formatDay(item.dueDate)}: ${what}, ${state}`);
     }
   }
   lines.push(enrollment.chargeMode === "auto" ? "Списание с сохранённой карты, за сутки напомню." : "Перед каждым платежом пришлю ссылку.");
@@ -182,7 +194,7 @@ export function setupHandlers(bot: Bot, sellerId: string, dedupe: boolean): void
   bot.command("help", async (ctx) => {
     const found = await context(ctx);
     if (!found) return;
-    await sendToClient(found.seller, found.client, "Я помогаю оплатить курс по модулям в удобном темпе. /my — график и доступ, /lessons — мои уроки, /stop_autopay — отключить автосписания. Можно просто написать вопрос.");
+    await sendToClient(found.seller, found.client, "Я помогаю оплатить курс по модулям в удобном темпе, можно частями — хоть по одному уроку. /my — график и доступ, /lessons — уроки и покупка следующих, /stop_autopay — отключить автосписания. Даты платежей можно поменять: просто напишите, когда удобно.");
   });
 
   bot.command("my", async (ctx) => {
@@ -256,12 +268,16 @@ export function setupHandlers(bot: Bot, sellerId: string, dedupe: boolean): void
     const courseId = (await conversationOf(found.client)).state.courseId;
     if (action === "course" && id) {
       await ctx.answerCallbackQuery();
-      return introduceCourse(found.seller, found.client, id);
+      return introduceCourse(found.seller, found.client, id, { cover: false });
     }
-    // Список уроков и кнопка «Мои уроки» многоразовые: клавиатуру под ними не трогаем.
+    // Список уроков, кнопка «Мои уроки» и покупка урока многоразовые: клавиатуру под ними не трогаем.
     if (action === "lessons" && id) {
       await ctx.answerCallbackQuery().catch(() => undefined);
       return showLessons(found.seller, found.client, id);
+    }
+    if (action === "buy" && id && extra) {
+      await ctx.answerCallbackQuery({ text: "Готовлю ссылку" }).catch(() => undefined);
+      return onBuy(found.seller, found.client, id, extra);
     }
     if (action === "lesson" && id && extra) {
       const result = await onLesson(found.seller, found.client, id, Number(extra));

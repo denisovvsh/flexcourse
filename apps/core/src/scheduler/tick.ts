@@ -8,7 +8,7 @@ import { db, tryAdvisoryLock } from "../db.js";
 import { newStepId } from "../mcplog.js";
 import type { SellerRow } from "../sellers.js";
 import { pauseAccess } from "../domain/access.js";
-import { loadCourse, timezoneOf, type ClientRow, type EnrollmentRow, type ItemRow } from "../domain/context.js";
+import { dueKop, loadCourse, timezoneOf, type ClientRow, type EnrollmentRow, type ItemRow } from "../domain/context.js";
 import { activePaymentFor, executePayment, moduleLabel, pollPayment, rememberLinkMessage } from "../domain/payments.js";
 
 export async function pollDuePayments(): Promise<void> {
@@ -74,10 +74,10 @@ async function charge(seller: SellerRow, row: Row, retry: boolean): Promise<void
   }
   if (result.confirmationUrl) {
     const text = auto
-      ? `Банк попросил подтвердить списание ${formatRub(row.item.amountKop)} за ${moduleLabel(row.item.modulePositions)} по графику. Подтвердите по кнопке, это займёт минуту.`
-      : `Сегодня платёж по графику: ${formatRub(row.item.amountKop)} за ${moduleLabel(row.item.modulePositions)}. Оплатить можно по кнопке.`;
+      ? `Банк попросил подтвердить списание ${formatRub(dueKop(row.item))} за ${moduleLabel(row.item.modulePositions)} по графику. Подтвердите по кнопке, это займёт минуту.`
+      : `Сегодня платёж по графику: ${formatRub(dueKop(row.item))} за ${moduleLabel(row.item.modulePositions)}. Оплатить можно по кнопке.`;
     const messageId = await sendToClient(seller, row.client, text, {
-      keyboard: new InlineKeyboard().url(auto ? "Подтвердить оплату" : `Оплатить ${formatRub(row.item.amountKop)}`, result.confirmationUrl),
+      keyboard: new InlineKeyboard().url(auto ? "Подтвердить оплату" : `Оплатить ${formatRub(dueKop(row.item))}`, result.confirmationUrl),
     });
     await rememberLinkMessage(seller, row.client, result.payment.id, messageId);
   }
@@ -96,8 +96,8 @@ async function processSeller(seller: SellerRow): Promise<void> {
     if (item.status === "scheduled" && now >= noticeAt && now < chargeAt) {
       const auto = enrollment.chargeMode === "auto" && Boolean(enrollment.paymentMethodId);
       const text = auto
-        ? `Напоминаю: ${formatDay(item.dueDate)} в ${config.CHARGE_HOUR_LOCAL}:00 спишу ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)} с сохранённой карты. Если нужно перенести, напишите.`
-        : `Напоминаю: ${formatDay(item.dueDate)} платёж ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)}. В этот день пришлю ссылку.`;
+        ? `Напоминаю: ${formatDay(item.dueDate)} в ${config.CHARGE_HOUR_LOCAL}:00 спишу ${formatRub(dueKop(item))} за ${moduleLabel(item.modulePositions)} с сохранённой карты. Если нужно перенести, напишите.`
+        : `Напоминаю: ${formatDay(item.dueDate)} платёж ${formatRub(dueKop(item))} за ${moduleLabel(item.modulePositions)}. В этот день пришлю ссылку.`;
       if (await transition(item.id, ["scheduled"], "notified", { notifiedAt: new Date() })) {
         const delivered = await sendToClient(seller, row.client, text);
         if (delivered === null) await db.insert(events).values({ sellerId: seller.id, courseId: enrollment.courseId, enrollmentId: enrollment.id, type: "notice_not_delivered", data: { seq: item.seq }, virtualAt: now });
@@ -124,8 +124,8 @@ async function processSeller(seller: SellerRow): Promise<void> {
         await sendToClient(
           seller,
           row.client,
-          `Оплата ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)} не пришла, поэтому доступ к следующему модулю и чату курса на паузе до оплаты. Оплаченное остаётся, без процентов и штрафов. Оплатить можно сейчас кнопкой.`,
-          { keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(item.amountKop)} сейчас`, `pay_now:${item.id}`) },
+          `Оплата ${formatRub(dueKop(item))} за ${moduleLabel(item.modulePositions)} не пришла, поэтому доступ к следующему модулю и чату курса на паузе до оплаты. Оплаченное остаётся, без процентов и штрафов. Оплатить можно сейчас кнопкой.`,
+          { keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(dueKop(item))} сейчас`, `pay_now:${item.id}`) },
         );
         continue;
       }
@@ -136,8 +136,8 @@ async function processSeller(seller: SellerRow): Promise<void> {
           await sendToClient(
             seller,
             row.client,
-            `Платёж ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)} пока не прошёл. Если не договоримся до ${formatDay(item.rescueUntil.toISOString().slice(0, 10))}, доступ к следующему модулю встанет на паузу. Можно перенести дату или оплатить сейчас.`,
-            { keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(item.amountKop)} сейчас`, `pay_now:${item.id}`) },
+            `Платёж ${formatRub(dueKop(item))} за ${moduleLabel(item.modulePositions)} пока не прошёл. Если не договоримся до ${formatDay(item.rescueUntil.toISOString().slice(0, 10))}, доступ к следующему модулю встанет на паузу. Можно перенести дату или оплатить сейчас.`,
+            { keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(dueKop(item))} сейчас`, `pay_now:${item.id}`) },
           );
         }
       }

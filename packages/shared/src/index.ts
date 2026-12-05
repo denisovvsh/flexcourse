@@ -1,5 +1,6 @@
 export * from "./dates.js";
 export * from "./guard.js";
+export * from "./lessons.js";
 export * from "./lexicon.js";
 export * from "./money.js";
 export * from "./onboarding.js";

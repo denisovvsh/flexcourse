@@ -94,6 +94,42 @@ describe("refundQuote, таблица 13.2", () => {
     expect(tutor([1, 2], [1, 2, 3, 4, 5, 6]).refundKop).toBe(0);
   });
 
+  describe("повторный возврат после возвращения", () => {
+    const lessonsQuote = (paidModules: number[], payments: RefundPayment[], openedLessons: number[]) =>
+      refundQuote({
+        totalKop: 3_600_000,
+        modules: schoolModules,
+        paidModules,
+        payments,
+        openedLessons,
+        totalLessons: 12,
+        durationWeeks: 8,
+        accessStartedAt: start,
+        now: afterDays(10),
+        method: "proportional_lessons",
+        refundedKop: 600_000,
+        creditKop: 300_000,
+      });
+    const first = { id: "p1", amountKop: 900_000, refundedKop: 600_000, paidAt: afterDays(0) };
+    const topUp = { id: "p2", amountKop: 600_000, refundedKop: 0, paidAt: afterDays(5) };
+
+    it("доплата ещё не прошла: удержанные 3 000 не возвращаются", () => {
+      const quote = lessonsQuote([], [first], [1]);
+      expect(quote.refundKop).toBe(0);
+      expect(quote.explanation).toMatch(/уже возвращено 6 000/);
+    });
+
+    it("доплатил 6 000 и сразу вернул: возвращается доплата, не больше", () => {
+      const quote = lessonsQuote([1], [first, topUp], [1]);
+      expect(quote.refundKop).toBe(600_000);
+      expect(quote.parts).toEqual([{ paymentId: "p2", amountKop: 600_000 }]);
+    });
+
+    it("доплатил и прошёл весь модуль 1: вернуть нечего", () => {
+      expect(lessonsQuote([1], [first, topUp], [1, 2, 3]).refundKop).toBe(0);
+    });
+  });
+
   it("мастерская: оплачено 7 500, начат этап 1: возврат 6 000", () => {
     const quote = refundQuote({
       totalKop: 1_000_000,

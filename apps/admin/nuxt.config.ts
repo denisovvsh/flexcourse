@@ -1,4 +1,6 @@
 const apiTarget = (process.env.NUXT_API_TARGET || "http://127.0.0.1:3000").replace(/\/+$/, "").replace(/\/api$/, "");
+const DESCRIPTION =
+  "ИИ-агент в Telegram предлагает график оплаты курса по правилам школы, ученик меняет даты словами и платит частями, хоть по одному уроку. Деньги через MCP ЮKassa, суммы проверяет код.";
 
 export default defineNuxtConfig({
   ssr: false,
@@ -9,11 +11,20 @@ export default defineNuxtConfig({
 
   app: {
     head: {
-      title: "Flexcourse — кабинет",
+      title: "Flexcourse — оплата курса в темпе ученика",
       htmlAttrs: { lang: "ru" },
       meta: [
         { name: "viewport", content: "width=device-width, initial-scale=1" },
-        { name: "robots", content: "noindex, nofollow" },
+        { name: "description", content: DESCRIPTION },
+        { property: "og:type", content: "website" },
+        { property: "og:url", content: "https://flexcourse.ru/" },
+        { property: "og:title", content: "Flexcourse — оплата курса в темпе ученика" },
+        { property: "og:description", content: DESCRIPTION },
+        { property: "og:image", content: "https://flexcourse.ru/og.jpg" },
+        { property: "og:image:width", content: "1200" },
+        { property: "og:image:height", content: "630" },
+        { name: "twitter:card", content: "summary_large_image" },
+        { name: "theme-color", content: "#020617" },
       ],
       link: [{ rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }],
     },

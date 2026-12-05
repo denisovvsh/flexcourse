@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { approvals, enrollments, guardEvents, llmCalls, mcpLog, payments, plans, scheduleItems } from "@flexcourse/db";
@@ -185,7 +185,13 @@ async function activeEnrollment(options: { paid?: boolean } = {}) {
   await hook(fixture.seller.id, contact(IRINA, "+79000000000"));
   const client = (await db.query.clients.findFirst())!;
   const bundle = (await loadCourse(fixture.course.id))!;
-  const [enrollment] = await db.insert(enrollments).values({ sellerId: fixture.seller.id, courseId: fixture.course.id, clientId: client.id, chargeMode: "auto", consentStepId: "00000000-0000-0000-0000-000000000001", status: "awaiting_first_payment" }).returning();
+  const started = (await db.query.enrollments.findFirst({ where: and(eq(enrollments.clientId, client.id), eq(enrollments.courseId, fixture.course.id)) }))!;
+  await db.delete(plans).where(eq(plans.enrollmentId, started.id));
+  const [enrollment] = await db
+    .update(enrollments)
+    .set({ chargeMode: "auto", consentStepId: "00000000-0000-0000-0000-000000000001", status: "awaiting_first_payment" })
+    .where(eq(enrollments.id, started.id))
+    .returning();
   const today = new Date().toISOString().slice(0, 10);
   const items = [0, 10, 20, 30].map((offset, index) => ({ seq: index + 1, modules: [index + 1], dueDate: new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10), amountKop: 900_000 }));
   const [plan] = await db.insert(plans).values({ enrollmentId: enrollment!.id, version: 1, status: "active", items, validation: { ok: true, withinPolicy: true } }).returning();
@@ -261,6 +267,276 @@ describe("деньги: запреты до MCP", () => {
     expect([first?.ok, second?.ok].filter(Boolean)).toHaveLength(1);
     expect(fake!.calls.filter((call) => call.name === "create_refund")).toHaveLength(quote.parts.length);
     expect((await enrollmentOf(ctx().bundle.course.id))?.status).toBe("refunded");
+  });
+});
+
+describe("график по умолчанию и оплата по урокам", () => {
+  it("/start: код сам предлагает график по правилам курса с кнопкой согласия, модель не вызывается", async () => {
+    const { seller } = await makeSeller();
+    await hook(seller.id, privateText(IRINA, "/start"));
+    expect(llm.requests).toHaveLength(0);
+    const draft = (await db.query.plans.findFirst({ where: eq(plans.status, "pending_client") }))!;
+    const today = new Date().toISOString().slice(0, 10);
+    const step = (days: number) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+    expect(draft.items.map((item) => [item.dueDate, item.amountKop])).toEqual([0, 14, 28, 42].map((days) => [step(days), 900_000]));
+    const offer = lastSent()!;
+    expect(String(offer.payload.text)).toMatch(/Даты следующих платежей можно поменять/);
+    expect(String(offer.payload.text)).toMatch(/хоть по одному уроку/);
+    expect(JSON.stringify(offer.payload.reply_markup)).toContain(`consent:${draft.id}`);
+  });
+
+  it("купить один урок: Страж пропускает цену урока, урок открывается, плановый платёж за модуль становится 6 000", async () => {
+    const { ctx, fake, seller, client, course } = await activeEnrollment();
+    const { onLesson } = await import("./bot/actions.js");
+    expect((await gateCreatePayment(ctx(), { amount: { value: "4000.00", currency: "RUB" } }, "model")).ok).toBe(false);
+    const bought = await gateCreatePayment(ctx(), { amount: { value: "3000.00", currency: "RUB" } }, "model");
+    expect(bought).toMatchObject({ ok: true, amount: "3 000 ₽", lessons: [1] });
+    const args = fake!.calls.filter((call) => call.name === "create_payment").at(-1)!.args as { receipt?: { items: { description: string; amount: { value: string } }[] } };
+    expect(args.receipt?.items.map((item) => [item.description.endsWith("модуль 1, урок 1"), item.amount.value])).toEqual([[true, "3000.00"]]);
+
+    const lesson = (await db.query.payments.findFirst())!;
+    fake!.pay(lesson.ykId!, "succeeded");
+    await pollPayment(lesson);
+    const first = (await db.query.scheduleItems.findFirst({ where: eq(scheduleItems.seq, 1) }))!;
+    expect(first).toMatchObject({ paidKop: 300_000, status: "scheduled" });
+    expect((await onLesson(seller, client, course.id, 1)).ok).toBe(true);
+    expect((await onLesson(seller, client, course.id, 2)).ok).toBe(false);
+
+    await hook(seller.id, privateText(IRINA, "/lessons"));
+    const list = JSON.stringify(lastSent()?.payload.reply_markup ?? {});
+    expect(list).toContain(`buy:${course.id}:1`);
+    expect(list).toContain("Купить урок 2 — 3 000 ₽");
+    expect(list).toContain(`buy:${course.id}:all`);
+
+    expect((await gateCreatePayment(ctx(), { amount: { value: "9000.00", currency: "RUB" } }, "model")).ok).toBe(false);
+    expect(await gateCreatePayment(ctx(), { amount: { value: "6000.00", currency: "RUB" } }, "model")).toMatchObject({ ok: true, modules: [1] });
+    const rest = (await db.query.payments.findFirst({ where: eq(payments.amountKop, 600_000) }))!;
+    fake!.pay(rest.ykId!, "succeeded");
+    await pollPayment(rest);
+    expect((await db.query.scheduleItems.findFirst({ where: eq(scheduleItems.seq, 1) }))!.status).toBe("paid");
+    expect((await onLesson(seller, client, course.id, 3)).ok).toBe(true);
+  });
+
+  it("бесплатные уроки: до оплаты открыт бесплатный урок части 1, бесплатный урок части 2 — после оплаты части 1", async () => {
+    const { ctx, fake, seller, client, course } = await activeEnrollment();
+    const { lessons } = await import("@flexcourse/db");
+    const { onLesson } = await import("./bot/actions.js");
+    await db.update(lessons).set({ isFree: true }).where(and(eq(lessons.courseId, course.id), inArray(lessons.position, [2, 5])));
+    const bundle = (await loadCourse(course.id))!;
+    const fresh = () => ({ ...ctx(), bundle });
+    expect((await onLesson(seller, client, course.id, 2)).ok).toBe(true);
+    expect(await onLesson(seller, client, course.id, 5)).toMatchObject({ ok: false, note: expect.stringMatching(/оплачен модуль 1/) });
+    expect((await onLesson(seller, client, course.id, 1)).ok).toBe(false);
+
+    expect(await gateCreatePayment(fresh(), { amount: { value: "4500.00", currency: "RUB" } }, "model")).toMatchObject({ ok: true, lessons: [1] });
+    const lesson = (await db.query.payments.findFirst())!;
+    fake!.pay(lesson.ykId!, "succeeded");
+    await pollPayment(lesson);
+    expect((await onLesson(seller, client, course.id, 1)).ok).toBe(true);
+    expect((await onLesson(seller, client, course.id, 5)).ok).toBe(false);
+
+    await gateCreatePayment(fresh(), { amount: { value: "4500.00", currency: "RUB" } }, "model");
+    const rest = (await db.query.payments.findFirst({ where: eq(payments.status, "pending") }))!;
+    fake!.pay(rest.ykId!, "succeeded");
+    await pollPayment(rest);
+    expect((await onLesson(seller, client, course.id, 5)).ok).toBe(true);
+  });
+});
+
+describe("возвращение после возврата", () => {
+  it("урок открыт, 6 000 вернули, клиент передумал: та же запись, доплата 6 000 за модуль 1, остальные по цене", async () => {
+    const { ctx, fake, client, account, seller, course } = await activeEnrollment({ paid: true });
+    const { computeQuote } = await import("./agent/gate.js");
+    const { conversations, courses } = await import("@flexcourse/db");
+    const { markLessonOpened } = await import("./domain/access.js");
+    const { onLesson } = await import("./bot/actions.js");
+    await db.update(courses).set({ refundMethod: "proportional_lessons" }).where(eq(courses.id, course.id));
+    ctx().bundle.course.refundMethod = "proportional_lessons";
+    await markLessonOpened(ctx().enrollment.id, 1);
+
+    const quote = await computeQuote(ctx());
+    expect(quote.refundKop).toBe(600_000);
+    await db
+      .update(conversations)
+      .set({ state: { courseId: course.id, refundQuote: { id: "q1", enrollmentId: ctx().enrollment.id, refundKop: quote.refundKop, parts: quote.parts, explanation: quote.explanation, createdAt: new Date().toISOString(), confirmed: true } } })
+      .where(eq(conversations.clientId, client.id));
+    await gateCreateRefund(ctx(), { amount: { value: "6000.00" } }, "model");
+    const approval = (await db.query.approvals.findFirst({ where: eq(approvals.kind, "refund") }))!;
+    expect((await approve(approval.id, account.id))?.ok).toBe(true);
+    const refunded = (await enrollmentOf(course.id))!;
+    expect(refunded).toMatchObject({ status: "refunded", refundedKop: 600_000 });
+    expect((await computeQuote({ ...ctx(), enrollment: refunded })).refundKop).toBe(0);
+    expect((await onLesson(seller, client, course.id, 2)).ok).toBe(false);
+
+    const dates = [0, 10, 20, 30].map((offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10));
+    llm.queue.push({ tool_calls: [{ name: "validate_plan", args: { items: dates.map((date, index) => ({ due_date: date, modules: [index + 1] })) } }] }, { content: "Первая доплата 6 000 ₽." });
+    await hook(seller.id, privateText(IRINA, "Передумала, хочу продолжить курс"));
+    expect(await db.select().from(enrollments)).toHaveLength(1);
+    const draft = (await db.query.plans.findFirst({ where: and(eq(plans.enrollmentId, refunded.id), eq(plans.status, "draft")) }))!;
+    expect(draft.items.map((item) => item.amountKop)).toEqual([600_000, 900_000, 900_000, 900_000]);
+    expect(JSON.stringify(llm.requests.at(-1))).toContain("За модуль 1 уже внесено 3 000");
+
+    llm.queue.push({ tool_calls: [{ name: "propose_plan", args: { draft_id: draft.id } }] }, { content: "Нажмите кнопку." });
+    await hook(seller.id, privateText(IRINA, "Подходит"));
+    llm.queue.push({ tool_calls: [{ name: "create_payment", args: { amount: { value: "6000.00", currency: "RUB" } } }] }, { content: "Ссылка ниже." });
+    await hook(seller.id, callback(IRINA, `consent:${draft.id}`));
+    const back = (await enrollmentOf(course.id))!;
+    expect(back).toMatchObject({ id: refunded.id, status: "awaiting_first_payment", pausesUsed: 0 });
+    const oldItems = await db.select().from(scheduleItems).where(and(eq(scheduleItems.enrollmentId, back.id), eq(scheduleItems.status, "refunded")));
+    expect(oldItems.map((item) => item.modulePositions)).toEqual([[1]]);
+
+    const created = fake!.calls.filter((call) => call.name === "create_payment").at(-1)!.args as { amount: { value: string }; receipt?: { items: { description: string; amount: { value: string } }[] } };
+    expect(created.amount.value).toBe("6000.00");
+    expect(created.receipt?.items.map((item) => [item.description.endsWith("модуль 1, уроки 2–3"), item.amount.value])).toEqual([[true, "6000.00"]]);
+
+    const topUp = (await db.query.payments.findFirst({ where: and(eq(payments.enrollmentId, back.id), eq(payments.amountKop, 600_000)) }))!;
+    fake!.pay(topUp.ykId!, "succeeded");
+    await pollPayment(topUp);
+    const active = (await enrollmentOf(course.id))!;
+    expect(active).toMatchObject({ status: "active", paidKop: 1_500_000, accessPausedAt: null });
+
+    const again = await computeQuote({ ...ctx(), enrollment: active });
+    expect(again.refundKop).toBe(600_000);
+    expect(again.parts).toEqual([{ paymentId: topUp.id, amountKop: 600_000 }]);
+    expect(again.explanation).toMatch(/уже возвращено 6 000/);
+    expect((await onLesson(seller, client, course.id, 2)).ok).toBe(true);
+  });
+});
+
+describe("сброс демо-кабинета", () => {
+  it("история продавцов аккаунта удаляется, продавец и курс сида остаются с теми же id, чужой кабинет не тронут", async () => {
+    const { ctx, client, account, seller, course } = await activeEnrollment({ paid: true });
+    const { computeQuote } = await import("./agent/gate.js");
+    const { clients, conversations, courses, messages, receipts, refunds, sellers } = await import("@flexcourse/db");
+    const { resetSeedAccount } = await import("./seed-reset.js");
+    const quote = await computeQuote(ctx());
+    await db
+      .update(conversations)
+      .set({ state: { refundQuote: { id: "q1", enrollmentId: ctx().enrollment.id, refundKop: quote.refundKop, parts: quote.parts, explanation: quote.explanation, createdAt: new Date().toISOString(), confirmed: true } } })
+      .where(eq(conversations.clientId, client.id));
+    await gateCreateRefund(ctx(), { amount: { value: (quote.refundKop / 100).toFixed(2) } }, "model");
+    await approve((await db.query.approvals.findFirst())!.id, account.id);
+    expect(await db.select().from(refunds)).not.toHaveLength(0);
+    expect((await db.select().from(receipts)).map((row) => row.type).sort()).toEqual(["payment", "refund"]);
+    const [extraSeller] = await db.insert(sellers).values({ accountId: account.id, name: "Добавлен вручную" }).returning();
+    await db.insert(courses).values({ sellerId: seller.id, code: "extra", title: "Добавлен вручную", priceKop: 100_000, pacePolicy: {} });
+    const other = await makeSeller({ accountToken: "other-login-token" });
+    const [otherClient] = await db.insert(clients).values({ sellerId: other.seller.id, tgUserId: 9001, firstName: "Чужой" }).returning();
+
+    const summary = await resetSeedAccount(account.id, [{ name: seller.name, codes: [course.code] }], "тон из сида");
+    expect(summary).toMatchObject({ clients: 1, payments: 1, refunds: 1, sellers: 1, courses: 1 });
+    for (const table of [enrollments, payments, refunds, receipts, messages, mcpLog, approvals, plans]) {
+      expect(await db.select().from(table)).toHaveLength(0);
+    }
+    expect((await db.select().from(clients)).map((row) => row.id)).toEqual([otherClient!.id]);
+    expect((await db.select().from(courses)).map((row) => row.id).sort()).toEqual([course.id, other.course.id].sort());
+    expect(await db.query.sellers.findFirst({ where: eq(sellers.id, extraSeller!.id) })).toBeUndefined();
+    expect(await db.query.sellers.findFirst({ where: eq(sellers.id, seller.id) })).toMatchObject({ tone: "тон из сида", botStatus: "ok" });
+  });
+});
+
+async function login(token = "test-login-token") {
+  const response = await app.inject({ method: "POST", url: "/api/auth/login", headers: { "x-requested-with": "flexcourse" }, payload: { token } });
+  return { cookie: String(response.headers["set-cookie"]).split(";")[0]!, "x-requested-with": "flexcourse" };
+}
+
+/** Заголовок JPEG с маркером SOF0 нужного размера: сервер читает размер, картинку не декодирует. */
+function jpegHeader(width: number, height: number): Buffer {
+  return Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
+}
+
+describe("обложка курса", () => {
+  it("загрузка JPEG 1280×720, проверка размера и формата, отдача кабинету, фото в боте и повтор по file_id", async () => {
+    const { seller, course } = await makeSeller();
+    const other = await makeSeller({ accountToken: "other-login-token" });
+    const headers = await login();
+    const put = (courseId: string, payload: Buffer) => app.inject({ method: "PUT", url: `/api/courses/${courseId}/cover`, headers: { ...headers, "content-type": "image/jpeg" }, payload });
+
+    expect((await put(course.id, Buffer.from("не картинка"))).json()).toMatchObject({ error: { code: "COVER_TYPE" } });
+    expect((await put(course.id, jpegHeader(500, 300))).json()).toMatchObject({ error: { code: "COVER_SIZE" } });
+    expect((await put(course.id, jpegHeader(1920, 1080))).json()).toMatchObject({ error: { code: "COVER_SIZE" } });
+    expect((await put(other.course.id, jpegHeader(1280, 720))).statusCode).toBe(404);
+    const image = jpegHeader(1280, 720);
+    const saved = await put(course.id, image);
+    expect(saved.json()).toMatchObject({ width: 1280, height: 720 });
+
+    const details = (await app.inject({ method: "GET", url: `/api/courses/${course.id}`, headers })).json() as { cover: { url: string } };
+    const served = await app.inject({ method: "GET", url: details.cover.url, headers });
+    expect(served.headers["content-type"]).toBe("image/jpeg");
+    expect(served.rawPayload.equals(image)).toBe(true);
+
+    await hook(seller.id, privateText(IRINA, "/start"));
+    const photos = () => telegram.calls.filter((call) => call.method === "sendPhoto");
+    expect(photos()).toHaveLength(1);
+    const { courseCovers } = await import("@flexcourse/db");
+    expect((await db.query.courseCovers.findFirst({ where: eq(courseCovers.courseId, course.id) }))?.tgFileId).toBe("cover-file-id");
+    await hook(seller.id, privateText(IRINA, "/start"));
+    expect(photos()[1]!.payload.photo).toBe("cover-file-id");
+
+    expect((await app.inject({ method: "DELETE", url: `/api/courses/${course.id}/cover`, headers })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: details.cover.url, headers })).statusCode).toBe(404);
+  });
+});
+
+describe("выбор курса карточками", () => {
+  it("два курса: приветствие и карточка на каждый курс, с обложкой — фото; после выбора обложка не повторяется", async () => {
+    const { seller, course } = await makeSeller();
+    const { courseCovers, courseModules, courses } = await import("@flexcourse/db");
+    const [second] = await db.insert(courses).values({ sellerId: seller.id, code: "sql", title: "SQL для аналитики", description: "6 недель", priceKop: 2_100_000, durationWeeks: 6, pacePolicy: course.pacePolicy }).returning();
+    await db.insert(courseModules).values([1, 2, 3].map((position) => ({ courseId: second!.id, position, title: `Модуль ${position}`, priceKop: 700_000 })));
+    await db.insert(courseCovers).values({ courseId: course.id, image: jpegHeader(1280, 720), width: 1280, height: 720 });
+
+    await hook(seller.id, privateText(IRINA, "/start"));
+    const calls = telegram.calls.filter((call) => call.method === "sendMessage" || call.method === "sendPhoto");
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "sendPhoto", "sendMessage"]);
+    expect(String(calls[0]!.payload.text)).toMatch(/Выберите курс/);
+    expect(String(calls[2]!.payload.text)).toContain("21 000 ₽ · 3 модуля · 6 нед.");
+    expect(JSON.stringify(calls[2]!.payload.reply_markup)).toContain(`course:${second!.id}`);
+    expect(await db.query.plans.findFirst()).toBeUndefined();
+
+    telegram.calls.length = 0;
+    await hook(seller.id, callback(IRINA, `course:${course.id}`));
+    expect(telegram.calls.some((call) => call.method === "sendPhoto")).toBe(false);
+    expect(String(lastSent()?.payload.text)).toMatch(/^«Python с нуля»\n\nПредлагаю график/);
+  });
+});
+
+describe("удаление из кабинета", () => {
+  it("курс: сводка, платёж в обработке не даёт удалить, после оплаты курс уходит с историей, продавец остаётся", async () => {
+    const { ctx, fake, seller, course } = await activeEnrollment();
+    const { courses, sellers } = await import("@flexcourse/db");
+    const headers = await login();
+    await gateCreatePayment(ctx(), { amount: { value: "9000.00", currency: "RUB" } }, "model");
+    const summary = (await app.inject({ method: "GET", url: `/api/courses/${course.id}/removal`, headers })).json();
+    expect(summary).toMatchObject({ courses: 1, clients: 1, inFlight: 1, scheduledPayments: 4 });
+    const blocked = await app.inject({ method: "DELETE", url: `/api/courses/${course.id}`, headers });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toMatchObject({ error: { code: "PAYMENT_IN_FLIGHT" } });
+
+    const payment = (await db.query.payments.findFirst())!;
+    fake!.pay(payment.ykId!, "succeeded");
+    await pollPayment(payment);
+    const removed = await app.inject({ method: "DELETE", url: `/api/courses/${course.id}`, headers });
+    expect(removed.json()).toMatchObject({ ok: true, sellerId: seller.id });
+    for (const table of [payments, enrollments, mcpLog, courses]) expect(await db.select().from(table)).toHaveLength(0);
+    expect(await db.query.sellers.findFirst({ where: eq(sellers.id, seller.id) })).toBeTruthy();
+  });
+
+  it("продавец: уходит вместе с курсами и историей, вебхук снимается, чужого продавца удалить нельзя", async () => {
+    const { seller } = await activeEnrollment({ paid: true });
+    const { courses, receipts, sellers } = await import("@flexcourse/db");
+    const other = await makeSeller({ accountToken: "other-login-token" });
+    await db.update(sellers).set({ botId: 778 }).where(eq(sellers.id, other.seller.id));
+    const headers = await login();
+    expect((await app.inject({ method: "DELETE", url: `/api/sellers/${other.seller.id}`, headers })).statusCode).toBe(404);
+    const summary = (await app.inject({ method: "GET", url: `/api/sellers/${seller.id}/removal`, headers })).json();
+    expect(summary).toMatchObject({ courses: 1, clients: 1, paidPayments: 1, scheduledPayments: 3, inFlight: 0 });
+
+    expect((await app.inject({ method: "DELETE", url: `/api/sellers/${seller.id}`, headers })).statusCode).toBe(200);
+    expect(await db.query.sellers.findFirst({ where: eq(sellers.id, seller.id) })).toBeUndefined();
+    for (const table of [payments, receipts, enrollments]) expect(await db.select().from(table)).toHaveLength(0);
+    expect((await db.select().from(courses)).map((row) => row.id)).toEqual([other.course.id]);
+    expect(telegram.calls.some((call) => call.method === "deleteWebhook")).toBe(true);
   });
 });
 

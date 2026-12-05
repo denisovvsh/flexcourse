@@ -72,15 +72,16 @@ export async function startPollingAll(): Promise<void> {
   for (const seller of rows) await startPolling(seller).catch((error) => console.error(error));
 }
 
+/** Перечитывает бота продавца; удалённого продавца забывает. */
 export async function refreshBot(sellerId: string): Promise<void> {
   const seller = await getSeller(sellerId);
-  if (!seller) return;
-  if (config.TELEGRAM_MODE === "polling") await startPolling(seller);
-  else {
-    const cached = bots.get(sellerId);
-    if (cached?.polling) await cached.bot.stop().catch(() => undefined);
-    bots.delete(sellerId);
+  if (seller && config.TELEGRAM_MODE === "polling") {
+    await startPolling(seller);
+    return;
   }
+  const cached = bots.get(sellerId);
+  if (cached?.polling) await cached.bot.stop().catch(() => undefined);
+  bots.delete(sellerId);
 }
 
 export async function stopAll(): Promise<void> {

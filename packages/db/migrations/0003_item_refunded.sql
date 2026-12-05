@@ -1,0 +1,2 @@
+ALTER TABLE "schedule_items" DROP CONSTRAINT "schedule_items_status_chk";--> statement-breakpoint
+ALTER TABLE "schedule_items" ADD CONSTRAINT "schedule_items_status_chk" CHECK ("schedule_items"."status" in ('scheduled','notified','charging','paid','failed','rescue','unpaid','carried','cancelled','refunded'));

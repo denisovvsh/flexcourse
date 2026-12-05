@@ -40,6 +40,15 @@ export interface Seller {
   courseCount: number | null;
 }
 
+/** Что пропадёт из кабинета при удалении продавца или курса. */
+export interface RemovalSummary {
+  courses: number;
+  clients: number;
+  paidPayments: number;
+  scheduledPayments: number;
+  inFlight: number;
+}
+
 export interface CheckResult {
   ok: boolean;
   status: string;
@@ -86,7 +95,6 @@ export interface Course {
   title: string;
   description: string;
   story: string;
-  coverUrl: string | null;
   priceKop: number;
   durationWeeks: number;
   delivery: string;
@@ -99,6 +107,7 @@ export interface Course {
   receiptItemName: string;
   isDemo: boolean;
   createdAt: string;
+  cover?: CourseCover | null;
 }
 
 export interface CourseModule {
@@ -119,6 +128,7 @@ export interface Lesson {
   title: string;
   body: string;
   materialUrl: string | null;
+  isFree: boolean;
 }
 
 export interface CourseChat {
@@ -137,6 +147,13 @@ export interface CourseDetails extends Course {
   modules: CourseModule[];
   lessons: Lesson[];
   chat: CourseChat | null;
+  cover: CourseCover | null;
+}
+
+export interface CourseCover {
+  url: string;
+  width: number;
+  height: number;
 }
 
 export interface DraftModule {

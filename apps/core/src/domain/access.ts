@@ -4,7 +4,7 @@ import { config } from "../config.js";
 import { db } from "../db.js";
 import { InlineKeyboard, sendToClient } from "../bot/send.js";
 import { telegramApi, type SellerRow } from "../sellers.js";
-import { paidModulesOf, type ClientRow, type CourseBundle, type EnrollmentRow } from "./context.js";
+import { netPaidOf, type ClientRow, type CourseBundle, type EnrollmentRow } from "./context.js";
 
 async function setMembership(courseId: string, clientId: string, status: string): Promise<void> {
   await db
@@ -57,7 +57,7 @@ export async function isAllowedMember(courseId: string, clientId: string): Promi
     where: and(eq(enrollments.courseId, courseId), eq(enrollments.clientId, clientId), inArray(enrollments.status, ["active", "attention"]), isNull(enrollments.accessPausedAt)),
   });
   if (!enrollment) return false;
-  return (await paidModulesOf(enrollment.id)).length > 0;
+  return (await netPaidOf(enrollment)) > 0;
 }
 
 export async function hasFreshInvite(courseId: string, enrollmentId: string): Promise<boolean> {
@@ -74,8 +74,9 @@ export function lessonsKeyboard(bundle: CourseBundle, modules: number[], opened:
   if (!list.length) return undefined;
   const keyboard = new InlineKeyboard();
   list.forEach((lesson, index) => {
-    const label = `${opened.has(lesson.position) ? OPENED_MARK : ""}Урок ${lesson.position}. ${lesson.title}`;
-    keyboard.text(label.slice(0, 60), `lesson:${bundle.course.id}:${lesson.position}`);
+    const free = lesson.isFree ? " · бесплатно" : "";
+    const label = `${opened.has(lesson.position) ? OPENED_MARK : ""}Урок ${lesson.position}. ${lesson.title}`.slice(0, 60 - free.length) + free;
+    keyboard.text(label, `lesson:${bundle.course.id}:${lesson.position}`);
     if (index < list.length - 1) keyboard.row();
   });
   return keyboard;

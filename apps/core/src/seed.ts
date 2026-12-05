@@ -1,10 +1,12 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { and, eq } from "drizzle-orm";
-import { accounts, courseChats, courseModules, courses, lessons, runMigrations, sellers } from "@flexcourse/db";
+import { accounts, courseChats, courseCovers, courseModules, courses, lessons, runMigrations, sellers } from "@flexcourse/db";
 import { parsePace, rubToKop } from "@flexcourse/shared";
 import { config } from "./config.js";
 import { decryptOrNull, encrypt, hmac, randomToken } from "./crypto.js";
 import { db, pool } from "./db.js";
+import { jpegSize } from "./domain/cover.js";
+import { resetSeedAccount } from "./seed-reset.js";
 
 type SeedLesson = { position: number; week?: number; title: string; body: string; material_url: string; module: number };
 type SeedFile = {
@@ -32,8 +34,12 @@ const readSeed = <T>(name: string): T => JSON.parse(readFileSync(new URL(name, s
 
 const TONE = "На «вы», коротко и по делу, без эмодзи и давления.";
 
+/** Флаг запуска, а не настройка .env: иначе каждый прогон сида стирал бы историю. */
+const RESET = process.argv.includes("--reset") || process.env.SEED_RESET === "1";
+
+/** Демо-аккаунт — самый ранний: кабинеты, созданные по приглашениям, появляются после него и сид их не трогает. */
 async function ensureAccount(): Promise<{ id: string; token?: string }> {
-  const existing = await db.query.accounts.findFirst();
+  const existing = await db.query.accounts.findFirst({ orderBy: (table, { asc }) => [asc(table.createdAt)] });
   if (existing) {
     const patch: Partial<typeof accounts.$inferInsert> = {};
     if (config.SEED_LOGIN_TOKEN && existing.loginTokenHash !== hmac(config.SEED_LOGIN_TOKEN)) patch.loginTokenHash = hmac(config.SEED_LOGIN_TOKEN);
@@ -81,38 +87,58 @@ async function ensureSeller(accountId: string, name: string, secrets: { bot?: st
   return id;
 }
 
+/** Обложка из seed/covers/<код>.jpg, если у курса ещё нет своей: загруженную владельцем сид не трогает. */
+async function ensureCover(courseId: string, code: string) {
+  const file = new URL(`covers/${code}.jpg`, seedDir);
+  if (!existsSync(file)) return;
+  if (await db.query.courseCovers.findFirst({ columns: { courseId: true }, where: eq(courseCovers.courseId, courseId) })) return;
+  const image = readFileSync(file);
+  const size = jpegSize(image);
+  if (!size) return;
+  await db.insert(courseCovers).values({ courseId, image, width: size.width, height: size.height }).onConflictDoNothing();
+}
+
+/** Курс из файла сида. При сбросе существующий курс перезаписывается на месте: id и привязка группы не меняются. */
 async function ensureCourse(
   sellerId: string,
   data: SeedFile["course"],
   extra: { pace: unknown; paceText: string; refundMethod: string; vatCode: number; isDemo: boolean; chatId?: string },
 ) {
   const found = await db.query.courses.findFirst({ where: and(eq(courses.sellerId, sellerId), eq(courses.code, data.code)) });
-  if (found) {
+  if (found && !RESET) {
     if (found.isDemo !== extra.isDemo) await db.update(courses).set({ isDemo: extra.isDemo }).where(eq(courses.id, found.id));
+    await ensureCover(found.id, data.code);
     return found.id;
   }
-  const pace = parsePace(extra.pace);
-  const [course] = await db
-    .insert(courses)
-    .values({
-      sellerId,
-      code: data.code,
-      title: data.title,
-      description: data.description,
-      story: data.description,
-      priceKop: rubToKop(data.price_rub),
-      durationWeeks: data.duration_weeks,
-      delivery: data.delivery ?? "chat_and_lessons",
-      refundMethod: extra.refundMethod,
-      pacePolicy: pace as unknown as Record<string, unknown>,
-      paceText: extra.paceText,
-      vatCode: extra.vatCode,
-      paymentMode: data.receipt_model === "full_prepayment" ? "full_prepayment" : "full_payment",
-      receiptItemName: (data.item_name ?? data.title).slice(0, 128),
-      isDemo: extra.isDemo,
-    })
-    .returning();
-  const courseId = course!.id;
+  const values = {
+    sellerId,
+    code: data.code,
+    title: data.title,
+    description: data.description,
+    story: data.description,
+    priceKop: rubToKop(data.price_rub),
+    durationWeeks: data.duration_weeks,
+    delivery: data.delivery ?? "chat_and_lessons",
+    refundMethod: extra.refundMethod,
+    pacePolicy: parsePace(extra.pace) as unknown as Record<string, unknown>,
+    paceText: extra.paceText,
+    vatCode: extra.vatCode,
+    paymentSubject: "service",
+    paymentMode: data.receipt_model === "full_prepayment" ? "full_prepayment" : "full_payment",
+    receiptItemName: (data.item_name ?? data.title).slice(0, 128),
+    isDemo: extra.isDemo,
+  };
+  let courseId: string;
+  if (found) {
+    courseId = found.id;
+    await db.update(courses).set(values).where(eq(courses.id, courseId));
+    await db.delete(courseModules).where(eq(courseModules.courseId, courseId));
+    await db.delete(lessons).where(eq(lessons.courseId, courseId));
+    await db.delete(courseCovers).where(eq(courseCovers.courseId, courseId));
+  } else {
+    const [course] = await db.insert(courses).values(values).returning();
+    courseId = course!.id;
+  }
   await db.insert(courseModules).values(
     data.modules.map((module) => ({ courseId, position: module.position, title: module.title, priceKop: rubToKop(module.price_rub) })),
   );
@@ -130,7 +156,19 @@ async function ensureCourse(
   if (extra.chatId) {
     await db.insert(courseChats).values({ courseId, tgChatId: Number(extra.chatId) }).onConflictDoNothing();
   }
+  await ensureCover(courseId, data.code);
   return courseId;
+}
+
+/** Второй курс продавца: правила темпа и возврата берутся из его файла, курс без группы. */
+function sameRules(main: SeedFile) {
+  return {
+    pace: main.policies.pace.policy_expected,
+    paceText: main.policies.pace.source_text,
+    refundMethod: main.policies.refund.policy_expected.method,
+    vatCode: main.seller.vat_code ?? 1,
+    isDemo: false,
+  };
 }
 
 async function main() {
@@ -138,7 +176,23 @@ async function main() {
   const account = await ensureAccount();
   const school = readSeed<SeedFile>("school.json");
   const tutor = readSeed<SeedFile>("tutor.json");
+  const schoolSecond = readSeed<Pick<SeedFile, "course">>("school_sql.json");
+  const tutorSecond = readSeed<Pick<SeedFile, "course">>("tutor_oge.json");
   const sim = readSeed<{ course: { code: string; title: string; description: string }; sim_policy: Record<string, unknown> }>("demo_sim.json");
+  if (RESET) {
+    const removed = await resetSeedAccount(
+      account.id,
+      [
+        { name: school.seller.name, codes: [school.course.code, schoolSecond.course.code, sim.course.code] },
+        { name: tutor.seller.name, codes: [tutor.course.code, tutorSecond.course.code] },
+      ],
+      TONE,
+    );
+    console.log(
+      `сброс: удалено клиентов ${removed.clients}, платежей ${removed.payments}, возвратов ${removed.refunds}, ` +
+        `лишних продавцов ${removed.sellers}, лишних курсов ${removed.courses}; переписка, журналы и приглашения очищены.`,
+    );
+  }
 
   const schoolId = await ensureSeller(account.id, school.seller.name, {
     bot: config.SEED_SCHOOL_BOT_TOKEN,
@@ -153,6 +207,7 @@ async function main() {
     isDemo: false,
     chatId: config.SEED_SCHOOL_CHAT_ID,
   });
+  await ensureCourse(schoolId, schoolSecond.course, sameRules(school));
   const { note: _note, ...simPolicy } = sim.sim_policy;
   await ensureCourse(
     schoolId,
@@ -179,8 +234,13 @@ async function main() {
     vatCode: tutor.seller.vat_code ?? 1,
     isDemo: false,
   });
+  await ensureCourse(tutorId, tutorSecond.course, sameRules(tutor));
 
-  console.log("seed готов: аккаунт, школа (курс и демо-поток), репетитор.");
+  console.log(
+    RESET
+      ? "seed готов: кабинет как после установки — школа (два курса и демо-поток) и репетитор (два курса), с обложками и без истории."
+      : "seed готов: аккаунт, школа (два курса и демо-поток), репетитор (два курса), обложки курсов.",
+  );
   if (account.token) {
     const file = new URL("../../../seed-login-token.txt", import.meta.url);
     writeFileSync(file, `${account.token}\n`, { mode: 0o600 });

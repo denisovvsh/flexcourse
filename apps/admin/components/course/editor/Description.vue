@@ -9,14 +9,12 @@ const form = reactive({
   title: "",
   description: "",
   story: "",
-  coverUrl: "",
   receiptItemName: "",
   vatCode: 1,
   refundMethod: "proportional_max" as RefundMethod,
   durationWeeks: 8 as number | string,
 });
 const saving = ref(false);
-const coverBroken = ref(false);
 
 function reset() {
   const value = course.value;
@@ -24,7 +22,6 @@ function reset() {
   form.title = value.title;
   form.description = value.description;
   form.story = value.story;
-  form.coverUrl = value.coverUrl ?? "";
   form.receiptItemName = value.receiptItemName;
   form.vatCode = value.vatCode;
   form.refundMethod = value.refundMethod;
@@ -32,14 +29,6 @@ function reset() {
 }
 
 watch(() => course.value?.id, reset, { immediate: true });
-watch(
-  () => form.coverUrl,
-  () => {
-    coverBroken.value = false;
-  },
-);
-
-const coverValid = computed(() => !form.coverUrl.trim() || /^https?:\/\/\S+$/i.test(form.coverUrl.trim()));
 const weeksValid = computed(() => Number.isInteger(Number(form.durationWeeks)) && Number(form.durationWeeks) >= 1 && Number(form.durationWeeks) <= 104);
 
 const patch = computed(() => {
@@ -49,8 +38,6 @@ const patch = computed(() => {
   if (form.title.trim() !== value.title) result.title = form.title.trim();
   if (form.description !== value.description) result.description = form.description;
   if (form.story !== value.story) result.story = form.story;
-  const cover = form.coverUrl.trim() || null;
-  if (cover !== (value.coverUrl ?? null)) result.coverUrl = cover;
   if (form.receiptItemName.trim() !== value.receiptItemName) result.receiptItemName = form.receiptItemName.trim();
   if (form.vatCode !== value.vatCode) result.vatCode = form.vatCode;
   if (form.refundMethod !== value.refundMethod) result.refundMethod = form.refundMethod;
@@ -59,7 +46,7 @@ const patch = computed(() => {
 });
 
 const dirty = computed(() => Object.keys(patch.value).length > 0);
-const valid = computed(() => form.title.trim().length >= 2 && form.receiptItemName.trim().length > 0 && coverValid.value && weeksValid.value);
+const valid = computed(() => form.title.trim().length >= 2 && form.receiptItemName.trim().length > 0 && weeksValid.value);
 
 async function save() {
   if (!course.value || !dirty.value || !valid.value || saving.value) return;
@@ -91,15 +78,7 @@ async function save() {
           <UTextarea v-model="form.story" :rows="5" autoresize maxlength="4000" />
         </UFormGroup>
       </div>
-      <div class="space-y-3">
-        <UFormGroup label="Обложка, ссылка" :error="coverValid ? undefined : 'Нужна ссылка http(s)://…'">
-          <UInput v-model="form.coverUrl" placeholder="https://…" maxlength="500" />
-        </UFormGroup>
-        <div class="flex h-40 items-center justify-center overflow-hidden rounded-lg bg-gray-100">
-          <img v-if="form.coverUrl && coverValid && !coverBroken" :src="form.coverUrl.trim()" alt="Обложка курса" class="h-full w-full object-cover" referrerpolicy="no-referrer" @error="coverBroken = true">
-          <span v-else class="px-4 text-center text-xs text-gray-400">{{ coverBroken ? "Картинка не загрузилась" : "Без обложки" }}</span>
-        </div>
-      </div>
+      <CourseCoverEditor v-if="course" :course-id="course.id" :cover="course.cover" @changed="refresh" />
     </div>
 
     <div class="border-t border-gray-100 pt-5">

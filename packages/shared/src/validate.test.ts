@@ -102,6 +102,34 @@ describe("validatePlan, таблица 9.4 (школа)", () => {
   });
 });
 
+describe("validatePlan, возвращение после возврата", () => {
+  const steps = (modules: number[]) => modules.map((module, index) => ({ dueDate: d(index * 10), modules: [module] }));
+  const back = (creditKop: number, items: DraftItem[], paidModules: number[] = []) =>
+    validatePlan({ ...school, paidModules, creditKop, items, today, kind: "initial" });
+
+  it("удержано 3 000 за урок модуля 1: доплата за модуль 1 — 6 000, остальные по цене", () => {
+    const result = back(300_000, steps([1, 2, 3, 4]));
+    expect(result.withinPolicy).toBe(true);
+    expect(result.normalized.map((item) => item.amountKop)).toEqual([600_000, 900_000, 900_000, 900_000]);
+    expect(result.totalKop).toBe(3_300_000);
+    expect(result.credit.discount).toEqual({ position: 1, kop: 300_000 });
+  });
+
+  it("удержано 12 000: модуль 1 зачтён целиком, его нет в графике, модуль 2 — 6 000", () => {
+    expect(codes(back(1_200_000, steps([1, 2, 3, 4])))).toContain("hard:COVERAGE");
+    const result = back(1_200_000, steps([2, 3, 4]));
+    expect(result.ok).toBe(true);
+    expect(result.credit.covered).toEqual([1]);
+    expect(result.normalized.map((item) => item.amountKop)).toEqual([600_000, 900_000, 900_000]);
+  });
+
+  it("после доплаты за модуль 1 зачёт уже израсходован: перенос остальных по полной цене", () => {
+    const result = back(300_000, steps([2, 3, 4]), [1]);
+    expect(result.credit.discount).toBeNull();
+    expect(result.normalized.map((item) => item.amountKop)).toEqual([900_000, 900_000, 900_000]);
+  });
+});
+
 describe("validatePlan, переносы (revision)", () => {
   const previous: DraftItem[] = [
     { dueDate: d(0), modules: [1] },

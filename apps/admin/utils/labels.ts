@@ -49,6 +49,7 @@ const SCHEDULE_ITEM_STATUS: Record<string, StatusView> = {
   unpaid: { label: "не оплачен", color: "red" },
   carried: { label: "перенесён", color: "gray" },
   cancelled: { label: "отменён", color: "gray" },
+  refunded: { label: "возвращён, остаток засчитан", color: "violet" },
 };
 
 export const scheduleItemStatus = (value: string | null | undefined) => lookup(SCHEDULE_ITEM_STATUS, value);

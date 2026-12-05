@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, notInArray, sum } from "drizzle-orm";
 import {
   accounts,
   clients,
@@ -7,11 +7,12 @@ import {
   courses,
   enrollments,
   lessons,
+  payments,
   plans,
   scheduleItems,
   type ConversationState,
 } from "@flexcourse/db";
-import { parsePace, type PacePolicy } from "@flexcourse/shared";
+import { lessonAccess, parsePace, type LessonAccess, type PacePolicy } from "@flexcourse/shared";
 import { db } from "../db.js";
 import type { SellerRow } from "../sellers.js";
 
@@ -83,9 +84,17 @@ export async function latestEnrollment(clientId: string, courseId: string): Prom
     });
 }
 
-export async function ensureEnrollment(seller: SellerRow, client: ClientRow, course: CourseRow): Promise<EnrollmentRow> {
+/**
+ * Запись для разговора о курсе. С reuseRefunded после возврата возвращается та же запись: если клиент передумает,
+ * её график продолжится с зачётом удержанного, а не начнётся с полной цены в новой записи.
+ */
+export async function ensureEnrollment(seller: SellerRow, client: ClientRow, course: CourseRow, options: { reuseRefunded?: boolean } = {}): Promise<EnrollmentRow> {
   const found = await activeEnrollment(client.id, course.id);
   if (found) return found;
+  if (options.reuseRefunded) {
+    const latest = await latestEnrollment(client.id, course.id);
+    if (latest?.status === "refunded") return latest;
+  }
   const [row] = await db
     .insert(enrollments)
     .values({ sellerId: seller.id, courseId: course.id, clientId: client.id, chargeMode: seller.chargeMode, isSim: course.isDemo })
@@ -102,13 +111,43 @@ export async function currentPlan(enrollment: EnrollmentRow): Promise<{ plan: Pl
   return { plan, items };
 }
 
-export async function paidModulesOf(enrollmentId: string): Promise<number[]> {
-  const rows = await db
-    .select({ modules: scheduleItems.modulePositions })
-    .from(scheduleItems)
-    .where(and(eq(scheduleItems.enrollmentId, enrollmentId), eq(scheduleItems.status, "paid")));
-  return [...new Set(rows.flatMap((row) => row.modules))].sort((a, b) => a - b);
+/**
+ * Удержано при прошлых возвратах за пройденное. Пока запись в статусе refunded, это весь остаток оплаты;
+ * после возвращения — оплаты пунктов, помеченных refunded, за вычетом всех возвратов.
+ */
+export async function creditOf(enrollment: EnrollmentRow): Promise<number> {
+  if (enrollment.status === "refunded") return Math.max(0, enrollment.paidKop - enrollment.refundedKop);
+  if (!enrollment.refundedKop) return 0;
+  const [row] = await db
+    .select({ total: sum(payments.amountKop) })
+    .from(payments)
+    .innerJoin(scheduleItems, eq(payments.scheduleItemId, scheduleItems.id))
+    .where(and(eq(payments.enrollmentId, enrollment.id), eq(payments.status, "succeeded"), eq(scheduleItems.status, "refunded")));
+  return Math.max(0, Number(row?.total ?? 0) - enrollment.refundedKop);
 }
+
+/** Внесено по записи: успешные платежи по пунктам графика за вычетом возвратов. */
+export async function netPaidOf(enrollment: EnrollmentRow): Promise<number> {
+  const [row] = await db
+    .select({ total: sum(payments.amountKop) })
+    .from(payments)
+    .where(and(eq(payments.enrollmentId, enrollment.id), eq(payments.status, "succeeded"), isNotNull(payments.scheduleItemId)));
+  return Math.max(0, Number(row?.total ?? 0) - enrollment.refundedKop);
+}
+
+export const priceModules = (bundle: CourseBundle) => bundle.modules.map((module) => ({ position: module.position, priceKop: module.priceKop }));
+export const priceLessonsOf = (bundle: CourseBundle) => bundle.lessons.map((lesson) => ({ position: lesson.position, modulePosition: lesson.modulePosition, isFree: lesson.isFree }));
+
+export type Access = LessonAccess & { netKop: number };
+
+/** Что открыто клиенту: внесённые деньги по порядку ложатся на части и уроки, бесплатные уроки — до текущей части. */
+export async function accessOf(enrollment: EnrollmentRow | null | undefined, bundle: CourseBundle): Promise<Access> {
+  const netKop = enrollment ? await netPaidOf(enrollment) : 0;
+  return { ...lessonAccess(priceModules(bundle), priceLessonsOf(bundle), netKop), netKop };
+}
+
+/** Остаток к оплате по пункту графика: часть могли внести покупкой уроков. */
+export const dueKop = (item: Pick<ItemRow, "amountKop" | "paidKop">) => item.amountKop - item.paidKop;
 
 export async function itemsByIds(ids: string[]): Promise<ItemRow[]> {
   if (!ids.length) return [];

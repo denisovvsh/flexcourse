@@ -1,0 +1,144 @@
+{
+  "meta": {
+    "note": "Второй курс школы «Код с нуля»: выбор курса в боте. Правила темпа и возврата — как у основного курса школы."
+  },
+  "course": {
+    "delivery": "chat_and_lessons",
+    "receipt_model": "full_payment",
+    "unit": "module",
+    "code": "sql-start",
+    "title": "SQL для аналитики: запросы с нуля",
+    "description": "6 недель, 9 уроков, 3 модуля. Учимся писать запросы к базам данных и собирать отчёты. Модуль оплачивается перед открытием: первый сразу, остальные в вашем темпе.",
+    "price_rub": 21000,
+    "duration_weeks": 6,
+    "item_name": "Онлайн-курс «SQL для аналитики»",
+    "modules": [
+      {
+        "position": 1,
+        "title": "Первые запросы",
+        "price_rub": 7000
+      },
+      {
+        "position": 2,
+        "title": "Группировки и отчёты",
+        "price_rub": 7000
+      },
+      {
+        "position": 3,
+        "title": "Соединения и аналитика",
+        "price_rub": 7000
+      }
+    ],
+    "lessons": [
+      {
+        "position": 1,
+        "week": 1,
+        "title": "Таблицы и первый SELECT",
+        "body": "Открываем учебную базу и пишем первый запрос: SELECT * FROM orders LIMIT 10.",
+        "material_url": "https://example.ru/sql/1",
+        "module": 1
+      },
+      {
+        "position": 2,
+        "week": 1,
+        "title": "Фильтры WHERE",
+        "body": "Выбираем строки по условиям: даты, суммы, статусы. 6 задач на фильтры.",
+        "material_url": "https://example.ru/sql/2",
+        "module": 1
+      },
+      {
+        "position": 3,
+        "week": 2,
+        "title": "Сортировка и LIMIT",
+        "body": "ORDER BY и LIMIT: топ-10 покупок, последние заказы. Ответы в чат потока.",
+        "material_url": "https://example.ru/sql/3",
+        "module": 1
+      },
+      {
+        "position": 4,
+        "week": 2,
+        "title": "GROUP BY и агрегаты",
+        "body": "Считаем выручку по дням и средний чек: COUNT, SUM, AVG.",
+        "material_url": "https://example.ru/sql/4",
+        "module": 2
+      },
+      {
+        "position": 5,
+        "week": 3,
+        "title": "HAVING и отчёт за месяц",
+        "body": "Фильтруем группы и собираем отчёт за месяц в одну таблицу.",
+        "material_url": "https://example.ru/sql/5",
+        "module": 2
+      },
+      {
+        "position": 6,
+        "week": 3,
+        "title": "Даты и периоды",
+        "body": "Работаем с датами: неделя, месяц, когорта первой покупки.",
+        "material_url": "https://example.ru/sql/6",
+        "module": 2
+      },
+      {
+        "position": 7,
+        "week": 4,
+        "title": "JOIN: соединяем таблицы",
+        "body": "Соединяем заказы и клиентов, разбираем INNER и LEFT JOIN.",
+        "material_url": "https://example.ru/sql/7",
+        "module": 3
+      },
+      {
+        "position": 8,
+        "week": 4,
+        "title": "Подзапросы и CTE",
+        "body": "Пишем читаемые запросы с WITH: воронка от визита до оплаты.",
+        "material_url": "https://example.ru/sql/8",
+        "module": 3
+      },
+      {
+        "position": 9,
+        "week": 5,
+        "title": "Итоговый дашборд",
+        "body": "Собираем пять запросов для дашборда продаж и защищаем его в чате.",
+        "material_url": "https://example.ru/sql/9",
+        "module": 3
+      }
+    ]
+  },
+  "policies": {
+    "pace": {
+      "source_text": "Курс из четырёх модулей по 9 000 рублей. Модуль оплачивается перед открытием. Первый модуль оплачивается сразу, остальные в темпе студента: между платежами от 7 до 31 дня, весь курс не дольше чем за 120 дней. Можно оплатить два модуля сразу, чтобы нагнать темп. Один раз без меня можно взять паузу или перенести платёж до 30 дней, ещё один раз до 14 дней. Больше этого согласуйте со мной (предел: пауза до 60 дней, всего до 180 дней, три паузы). Если списание не прошло, повторяем через 24 и 72 часа, потом три дня ждём договорённости, предупреждаем два раза, потом доступ к следующему модулю и чату ставим на паузу до оплаты. Никаких процентов, штрафов и пени.",
+      "policy_expected": {
+        "min_gap_days": 7,
+        "max_gap_days": 31,
+        "max_total_span_days": 120,
+        "first_payment_max_delay_days": 14,
+        "allow_merge_modules": true,
+        "max_modules_per_payment": 2,
+        "pause": {
+          "max_pause_days": 30,
+          "max_pauses_per_enrollment": 2,
+          "second_pause_max_days": 14
+        },
+        "rescue": {
+          "retry_hours": [
+            24,
+            72
+          ],
+          "rescue_days": 3,
+          "warnings_before_pause": 2
+        },
+        "owner_limits": {
+          "max_pause_days": 60,
+          "max_total_span_days": 180,
+          "max_pauses": 3
+        }
+      }
+    },
+    "refund": {
+      "policy_expected": {
+        "method": "proportional_max",
+        "unopened_modules_full_refund": true
+      }
+    }
+  }
+}

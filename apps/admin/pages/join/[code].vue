@@ -65,7 +65,7 @@ async function copy() {
           {{ copied ? "Скопировано" : "Скопировать" }}
         </UButton>
       </div>
-      <UButton block size="lg" to="/">Перейти в кабинет</UButton>
+      <UButton block size="lg" to="/cabinet">Перейти в кабинет</UButton>
     </div>
 
     <form v-else-if="invite" class="space-y-5" @submit.prevent="create">

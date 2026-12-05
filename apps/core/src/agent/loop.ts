@@ -34,7 +34,7 @@ type TurnOutcome = { ok: boolean; reason?: string; ui: TurnUi };
 async function buildContext(input: TurnInput): Promise<TurnContext | null> {
   const bundle = await loadCourse(input.courseId);
   if (!bundle) return null;
-  const enrollment = await ensureEnrollment(input.seller, input.client, bundle.course);
+  const enrollment = await ensureEnrollment(input.seller, input.client, bundle.course, { reuseRefunded: true });
   const timezone = await timezoneOf(input.seller);
   const now = nowFor(input.seller);
   return {
@@ -186,6 +186,17 @@ export async function clientTurn(input: TurnInput & { userText: string }): Promi
       return { ok: false, reason: "llm", ui: ctx.ui };
     }
     await deliver(ctx, reply.text!, reply.tagged!);
+    return { ok: true, ui: ctx.ui };
+  });
+}
+
+/** Ход без модели: кнопка или выбор курса, где ответ целиком собирает код. Текст без персональных данных попадает в историю для модели. */
+export async function codeTurn(input: TurnInput, run: (ctx: TurnContext) => Promise<string | null>): Promise<TurnOutcome> {
+  return withAdvisoryLock(`client:${input.client.id}`, async () => {
+    const ctx = await buildContext(input);
+    if (!ctx) return { ok: false, reason: "no_course", ui: { extra: [], requestContact: false, handoff: false } };
+    const text = await run(ctx);
+    if (text) await deliver(ctx, text, text);
     return { ok: true, ui: ctx.ui };
   });
 }

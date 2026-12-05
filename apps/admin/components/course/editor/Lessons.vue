@@ -7,6 +7,7 @@ interface LessonRow {
   body: string;
   materialUrl: string;
   modulePosition: number;
+  isFree: boolean;
 }
 
 const { course, refresh } = useCourse();
@@ -17,8 +18,8 @@ const rows = ref<LessonRow[]>([]);
 const saving = ref(false);
 let nextKey = 1;
 
-function toRow(lesson: Pick<Lesson, "title" | "body" | "materialUrl" | "modulePosition">): LessonRow {
-  return { key: nextKey++, title: lesson.title, body: lesson.body, materialUrl: lesson.materialUrl ?? "", modulePosition: lesson.modulePosition };
+function toRow(lesson: Pick<Lesson, "title" | "body" | "materialUrl" | "modulePosition" | "isFree">): LessonRow {
+  return { key: nextKey++, title: lesson.title, body: lesson.body, materialUrl: lesson.materialUrl ?? "", modulePosition: lesson.modulePosition, isFree: lesson.isFree };
 }
 
 function reset() {
@@ -29,6 +30,17 @@ watch(() => course.value?.id, reset, { immediate: true });
 
 const moduleOptions = computed(() => (course.value?.modules ?? []).map((module) => ({ value: module.position, label: `${module.position}. ${module.title}` })));
 
+// То же правило, что у бота (priceLessons в shared): цена части поровну между её платными уроками до рубля, остаток последнему.
+const prices = computed(() => {
+  const result = new Map<number, number>();
+  for (const module of course.value?.modules ?? []) {
+    const paid = rows.value.filter((row) => row.modulePosition === module.position && !row.isFree);
+    const base = paid.length ? Math.floor(module.priceKop / paid.length / 100) * 100 : 0;
+    paid.forEach((row, index) => result.set(row.key, index === paid.length - 1 ? module.priceKop - base * (paid.length - 1) : base));
+  }
+  return result;
+});
+
 function urlValid(value: string): boolean {
   return !value.trim() || /^https?:\/\/\S+$/i.test(value.trim());
 }
@@ -36,17 +48,17 @@ function urlValid(value: string): boolean {
 const valid = computed(() => rows.value.every((row) => row.title.trim() && urlValid(row.materialUrl) && moduleOptions.value.some((option) => option.value === row.modulePosition)));
 
 const serialized = computed(() =>
-  rows.value.map((row) => ({ title: row.title.trim(), body: row.body, materialUrl: row.materialUrl.trim() || null, modulePosition: row.modulePosition })),
+  rows.value.map((row) => ({ title: row.title.trim(), body: row.body, materialUrl: row.materialUrl.trim() || null, modulePosition: row.modulePosition, isFree: row.isFree })),
 );
 
 const dirty = computed(() => {
-  const original = (course.value?.lessons ?? []).map((lesson) => ({ title: lesson.title, body: lesson.body, materialUrl: lesson.materialUrl ?? null, modulePosition: lesson.modulePosition }));
+  const original = (course.value?.lessons ?? []).map((lesson) => ({ title: lesson.title, body: lesson.body, materialUrl: lesson.materialUrl ?? null, modulePosition: lesson.modulePosition, isFree: lesson.isFree }));
   return JSON.stringify(original) !== JSON.stringify(serialized.value);
 });
 
 function add() {
   const lastModule = rows.value[rows.value.length - 1]?.modulePosition ?? moduleOptions.value[0]?.value ?? 1;
-  rows.value = [...rows.value, toRow({ title: `Урок ${rows.value.length + 1}`, body: "", materialUrl: null, modulePosition: lastModule })];
+  rows.value = [...rows.value, toRow({ title: `Урок ${rows.value.length + 1}`, body: "", materialUrl: null, modulePosition: lastModule, isFree: false })];
 }
 
 function remove(index: number) {
@@ -79,7 +91,10 @@ async function save() {
 
 <template>
   <div class="space-y-4">
-    <p class="text-sm text-gray-500">Урок открывается клиенту, когда оплачена часть, к которой он относится. Материалы — ссылкой, файлы не загружаются.</p>
+    <p class="text-sm text-gray-500">
+      Платный урок открывается, когда за него внесены деньги: клиент покупает уроки по одному или оплачивает часть целиком. Цена урока — цена части поровну между её платными уроками.
+      Бесплатные уроки текущей части видны всем, бесплатные уроки следующей — после оплаты предыдущей части. Материалы — ссылкой, файлы не загружаются.
+    </p>
 
     <p v-if="!rows.length" class="rounded-lg border border-dashed border-gray-300 py-10 text-center text-sm text-gray-500">Уроков пока нет</p>
 
@@ -92,6 +107,10 @@ async function save() {
           </UFormGroup>
           <UFormGroup label="Часть курса">
             <USelect v-model.number="row.modulePosition" :options="moduleOptions" />
+            <div class="mt-2 flex items-center justify-between gap-2">
+              <UCheckbox v-model="row.isFree" label="Бесплатный урок" />
+              <span class="text-xs tabular text-gray-500">{{ row.isFree ? "бесплатно" : prices.has(row.key) ? formatRub(prices.get(row.key)!) : "" }}</span>
+            </div>
           </UFormGroup>
           <UFormGroup label="Текст" class="md:col-span-2">
             <UTextarea v-model="row.body" :rows="2" autoresize maxlength="4000" />

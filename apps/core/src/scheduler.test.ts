@@ -45,9 +45,12 @@ describe("планировщик и спасение платежа", () => {
     const bundle = (await loadCourse(course.id))!;
     const start = "2026-12-14";
     const day = (n: number) => new Date(Date.parse(`${start}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+    const started = (await db.query.enrollments.findFirst({ where: eq(enrollments.clientId, client.id) }))!;
+    await db.delete(plans).where(eq(plans.enrollmentId, started.id));
     const [enrollment] = await db
-      .insert(enrollments)
-      .values({ sellerId: seller.id, courseId: course.id, clientId: client.id, chargeMode: "auto", consentStepId: "00000000-0000-0000-0000-000000000009", status: "awaiting_first_payment" })
+      .update(enrollments)
+      .set({ chargeMode: "auto", consentStepId: "00000000-0000-0000-0000-000000000009", status: "awaiting_first_payment" })
+      .where(eq(enrollments.id, started.id))
       .returning();
     const items = [0, 7, 14, 21].map((offset, index) => ({ seq: index + 1, modules: [index + 1], dueDate: day(offset), amountKop: 900_000 }));
     const [plan] = await db.insert(plans).values({ enrollmentId: enrollment!.id, version: 1, status: "active", items, validation: { ok: true, withinPolicy: true } }).returning();

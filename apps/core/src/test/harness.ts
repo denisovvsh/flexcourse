@@ -56,6 +56,9 @@ export async function startStubs(): Promise<void> {
         const data = payload as { chat_id: number; text: string };
         return { ok: true, result: { message_id: telegram.calls.length, date: 0, chat: { id: data.chat_id, type: "private" }, text: data.text } };
       }
+      if (method === "sendPhoto") {
+        return { ok: true, result: { message_id: telegram.calls.length, date: 0, chat: { id: 0, type: "private" }, photo: [{ file_id: "cover-file-id", file_unique_id: "u1", width: 1280, height: 720 }] } };
+      }
       if (method === "createChatInviteLink") return { ok: true, result: { invite_link: `https://t.me/+test${telegram.calls.length}`, creator: { id: 1, is_bot: true, first_name: "bot" }, creates_join_request: false, is_primary: false, is_revoked: false } };
       return { ok: true, result: true };
     }),

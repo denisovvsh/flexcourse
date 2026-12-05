@@ -1,9 +1,9 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { approvals, lessonProgress, payments, plans, rescueCases } from "@flexcourse/db";
-import { formatRub, type PacePolicy } from "@flexcourse/shared";
+import { formatRub, lessonOffers, lessonsLabel, type PacePolicy } from "@flexcourse/shared";
 import { db } from "../db.js";
 import type { SellerRow } from "../sellers.js";
-import { currentPlan, paidModulesOf, type CourseBundle, type EnrollmentRow } from "../domain/context.js";
+import { accessOf, currentPlan, dueKop, type CourseBundle, type EnrollmentRow } from "../domain/context.js";
 
 export function paceSummary(pace: PacePolicy): string {
   return [
@@ -26,19 +26,30 @@ const ITEM_STATUS: Record<string, string> = {
   unpaid: "не оплачен, доступ на паузе",
   carried: "перенесён",
   cancelled: "отменён",
+  refunded: "возвращён, удержанное засчитано",
 };
 
+const UNPAID = ["scheduled", "notified", "failed", "rescue", "unpaid", "charging"];
+
 export async function stateCard(seller: SellerRow, bundle: CourseBundle, enrollment: EnrollmentRow, today: string): Promise<Record<string, unknown>> {
-  const [plan, paidModules, lastPayment, pending, rescue, opened, pendingPlan] = await Promise.all([
+  const [plan, access, lastPayment, pending, rescue, opened, pendingPlan] = await Promise.all([
     currentPlan(enrollment),
-    paidModulesOf(enrollment.id),
+    accessOf(enrollment, bundle),
     db.query.payments.findFirst({ where: eq(payments.enrollmentId, enrollment.id), orderBy: [desc(payments.createdAt)] }),
     db.query.approvals.findFirst({ where: and(eq(approvals.enrollmentId, enrollment.id), eq(approvals.status, "pending")) }),
     db.query.rescueCases.findFirst({ where: and(eq(rescueCases.enrollmentId, enrollment.id), inArray(rescueCases.status, ["open", "rescheduled"])) }),
     db.select().from(lessonProgress).where(eq(lessonProgress.enrollmentId, enrollment.id)),
     db.query.plans.findFirst({ where: and(eq(plans.enrollmentId, enrollment.id), eq(plans.status, "pending_client")), orderBy: [desc(plans.version)] }),
   ]);
-  const next = plan?.items.find((item) => ["scheduled", "notified", "failed", "rescue", "unpaid", "charging"].includes(item.status));
+  const active = plan?.plan.status === "active" ? plan : null;
+  const next = active?.items.find((item) => UNPAID.includes(item.status));
+  const current = access.currentModule;
+  const covered = current !== null ? (access.coveredKop[current] ?? 0) : 0;
+  const offers =
+    next && enrollment.consentStepId && current !== null && next.modulePositions.includes(current)
+      ? lessonOffers(access).filter((offer) => offer.amountKop < dueKop(next))
+      : [];
+  const freeTitles = bundle.lessons.filter((lesson) => access.freeLessons.includes(lesson.position)).map((lesson) => `Урок ${lesson.position}. ${lesson.title}`);
   return {
     today,
     course: {
@@ -51,20 +62,38 @@ export async function stateCard(seller: SellerRow, bundle: CourseBundle, enrollm
       number: enrollment.number,
       status: enrollment.status,
       charge_mode: enrollment.chargeMode === "auto" ? "автосписание с сохранённой карты" : "ссылка на каждый платёж",
-      paid: formatRub(enrollment.paidKop),
-      paid_modules: paidModules,
+      paid: formatRub(access.netKop),
+      ...(enrollment.refundedKop ? { refunded: formatRub(enrollment.refundedKop) } : {}),
+      paid_modules: access.paidModules,
+      ...(covered ? { current_part: `За модуль ${current} внесено ${formatRub(covered)}, осталось ${formatRub(access.currentRemainingKop)}. Суммы графика это учитывают.` } : {}),
+      ...(enrollment.status === "refunded"
+        ? { if_client_returns: "Деньги возвращены. Если клиент хочет продолжить, вызови default_plan: код составит график на неоплаченное и сам зачтёт уже внесённое." }
+        : {}),
       consent_given: Boolean(enrollment.consentStepId),
       pauses_used: enrollment.pausesUsed,
       access: enrollment.accessPausedAt ? "на паузе до оплаты" : enrollment.accessStartedAt ? "открыт" : "ещё не открыт",
       lessons_opened: opened.length,
     },
+    lessons: {
+      open_by_payment: access.coveredLessons.length,
+      free_available: freeTitles,
+      buy_now: offers.map((offer) => ({ what: lessonsLabel(offer.lessons), amount: formatRub(offer.amountKop), amount_value: (offer.amountKop / 100).toFixed(2) })),
+    },
     plan: plan
       ? {
           version: plan.plan.version,
+          status: plan.plan.status,
           items: plan.items
             .filter((item) => item.status !== "carried")
-            .map((item) => ({ seq: item.seq, date: item.dueDate, modules: item.modulePositions, amount: formatRub(item.amountKop), status: ITEM_STATUS[item.status] ?? item.status })),
-          next_payment: next ? { seq: next.seq, date: next.dueDate, amount: formatRub(next.amountKop), amount_value: (next.amountKop / 100).toFixed(2), status: ITEM_STATUS[next.status] } : null,
+            .map((item) => ({
+              seq: item.seq,
+              date: item.dueDate,
+              modules: item.modulePositions,
+              amount: formatRub(dueKop(item)),
+              ...(item.paidKop && item.status !== "paid" ? { already_paid: formatRub(item.paidKop) } : {}),
+              status: ITEM_STATUS[item.status] ?? item.status,
+            })),
+          next_payment: next ? { seq: next.seq, date: next.dueDate, amount: formatRub(dueKop(next)), amount_value: (dueKop(next) / 100).toFixed(2), status: ITEM_STATUS[next.status] } : null,
         }
       : null,
     plan_waiting_client_button: pendingPlan ? { draft_id: pendingPlan.id, version: pendingPlan.version } : null,

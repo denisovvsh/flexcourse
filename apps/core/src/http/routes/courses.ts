@@ -5,6 +5,7 @@ import {
   approvals,
   clients,
   courseChats,
+  courseCovers,
   courseModules,
   courses,
   enrollments,
@@ -21,15 +22,28 @@ import { CourseDraftSchema, PacePolicySchema, RefundMethodSchema, forbiddenHits,
 import { localDate, nowFor } from "../../clock.js";
 import { db } from "../../db.js";
 import { telegramApi } from "../../sellers.js";
-import { loadCourse, timezoneOf } from "../../domain/context.js";
+import { dueKop, loadCourse, timezoneOf } from "../../domain/context.js";
 import { parsePhrase, saveDraft } from "../../domain/onboarding.js";
+import { removalSummary, removeCourse } from "../../domain/removal.js";
+import { COVER, coverMeta, coverPath, coverProblem, jpegSize } from "../../domain/cover.js";
 import { courseOf, sellerOf } from "../auth.js";
-import { unprocessable } from "../errors.js";
+import { conflict, notFound, unprocessable } from "../errors.js";
+import { IN_FLIGHT_MESSAGE } from "./sellers.js";
 
 export async function courseRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/sellers/:sellerId/courses", async (request) => {
     const seller = await sellerOf(request, (request.params as { sellerId: string }).sellerId);
-    return db.select().from(courses).where(eq(courses.sellerId, seller.id)).orderBy(asc(courses.createdAt));
+    const rows = await db.select().from(courses).where(eq(courses.sellerId, seller.id)).orderBy(asc(courses.createdAt));
+    const covers = rows.length
+      ? await db
+          .select({ courseId: courseCovers.courseId, width: courseCovers.width, height: courseCovers.height, updatedAt: courseCovers.updatedAt })
+          .from(courseCovers)
+          .where(inArray(courseCovers.courseId, rows.map((row) => row.id)))
+      : [];
+    return rows.map((row) => {
+      const cover = covers.find((item) => item.courseId === row.id);
+      return { ...row, cover: cover ? { width: cover.width, height: cover.height, url: coverPath(row.id, cover.updatedAt) } : null };
+    });
   });
 
   app.post("/api/sellers/:sellerId/courses/parse", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request) => {
@@ -55,6 +69,7 @@ export async function courseRoutes(app: FastifyInstance): Promise<void> {
     const { course, seller } = await courseOf(request, (request.params as { courseId: string }).courseId);
     const bundle = (await loadCourse(course.id))!;
     const chat = await db.query.courseChats.findFirst({ where: eq(courseChats.courseId, course.id) });
+    const cover = await coverMeta(course.id);
     return {
       ...course,
       sellerName: seller.name,
@@ -63,7 +78,48 @@ export async function courseRoutes(app: FastifyInstance): Promise<void> {
       modules: bundle.modules,
       lessons: bundle.lessons,
       chat: chat ?? null,
+      cover: cover ? { width: cover.width, height: cover.height, url: coverPath(course.id, cover.updatedAt) } : null,
     };
+  });
+
+  // Обложку кабинет присылает уже обрезанной: тело запроса — сам JPEG, без base64.
+  app.addContentTypeParser("image/jpeg", { parseAs: "buffer", bodyLimit: COVER.maxBytes }, (_request, body, done) => done(null, body));
+
+  app.put("/api/courses/:courseId/cover", { bodyLimit: COVER.maxBytes }, async (request) => {
+    const { course } = await courseOf(request, (request.params as { courseId: string }).courseId);
+    const image = request.body;
+    const size = Buffer.isBuffer(image) ? jpegSize(image) : null;
+    if (!size) throw unprocessable("Нужна картинка JPEG", "COVER_TYPE");
+    const problem = coverProblem(size);
+    if (problem) throw unprocessable(problem, "COVER_SIZE");
+    const values = { image: image as Buffer, width: size.width, height: size.height, tgFileId: null, updatedAt: new Date() };
+    await db.insert(courseCovers).values({ courseId: course.id, ...values }).onConflictDoUpdate({ target: courseCovers.courseId, set: values });
+    return { width: size.width, height: size.height, url: coverPath(course.id, values.updatedAt) };
+  });
+
+  app.get("/api/courses/:courseId/cover", async (request, reply) => {
+    const { course } = await courseOf(request, (request.params as { courseId: string }).courseId);
+    const [row] = await db.select({ image: courseCovers.image }).from(courseCovers).where(eq(courseCovers.courseId, course.id));
+    if (!row) throw notFound("Обложки нет");
+    return reply.header("content-type", "image/jpeg").header("cache-control", "private, max-age=31536000, immutable").send(row.image);
+  });
+
+  app.delete("/api/courses/:courseId/cover", async (request) => {
+    const { course } = await courseOf(request, (request.params as { courseId: string }).courseId);
+    await db.delete(courseCovers).where(eq(courseCovers.courseId, course.id));
+    return { ok: true };
+  });
+
+  app.get("/api/courses/:courseId/removal", async (request) => {
+    const { course } = await courseOf(request, (request.params as { courseId: string }).courseId);
+    return removalSummary({ courseIds: [course.id] });
+  });
+
+  app.delete("/api/courses/:courseId", async (request) => {
+    const { course } = await courseOf(request, (request.params as { courseId: string }).courseId);
+    if ((await removalSummary({ courseIds: [course.id] })).inFlight) throw conflict(IN_FLIGHT_MESSAGE, "PAYMENT_IN_FLIGHT");
+    await removeCourse(course.id);
+    return { ok: true, sellerId: course.sellerId };
   });
 
   app.patch("/api/courses/:courseId", async (request) => {
@@ -73,7 +129,6 @@ export async function courseRoutes(app: FastifyInstance): Promise<void> {
         title: z.string().trim().min(2).max(160).optional(),
         description: z.string().max(4000).optional(),
         story: z.string().max(4000).optional(),
-        coverUrl: z.string().url().max(500).nullable().optional(),
         vatCode: z.number().int().min(1).max(12).optional(),
         receiptItemName: z.string().min(1).max(128).optional(),
         refundMethod: RefundMethodSchema.optional(),
@@ -106,12 +161,34 @@ export async function courseRoutes(app: FastifyInstance): Promise<void> {
   app.put("/api/courses/:courseId/lessons", async (request) => {
     const { course } = await courseOf(request, (request.params as { courseId: string }).courseId);
     const body = z
-      .object({ lessons: z.array(z.object({ title: z.string().min(1).max(200), body: z.string().max(4000).default(""), materialUrl: z.string().url().max(500).nullable().optional(), modulePosition: z.number().int().min(1) })).max(200) })
+      .object({
+        lessons: z
+          .array(
+            z.object({
+              title: z.string().min(1).max(200),
+              body: z.string().max(4000).default(""),
+              materialUrl: z.string().url().max(500).nullable().optional(),
+              modulePosition: z.number().int().min(1),
+              isFree: z.boolean().default(false),
+            }),
+          )
+          .max(200),
+      })
       .parse(request.body);
     await db.transaction(async (tx) => {
       await tx.delete(lessons).where(eq(lessons.courseId, course.id));
       if (body.lessons.length) {
-        await tx.insert(lessons).values(body.lessons.map((lesson, index) => ({ courseId: course.id, position: index + 1, title: lesson.title, body: lesson.body, materialUrl: lesson.materialUrl ?? null, modulePosition: lesson.modulePosition })));
+        await tx.insert(lessons).values(
+          body.lessons.map((lesson, index) => ({
+            courseId: course.id,
+            position: index + 1,
+            title: lesson.title,
+            body: lesson.body,
+            materialUrl: lesson.materialUrl ?? null,
+            modulePosition: lesson.modulePosition,
+            isFree: lesson.isFree,
+          })),
+        );
       }
     });
     return (await loadCourse(course.id))!.lessons;
@@ -189,7 +266,7 @@ export async function courseRoutes(app: FastifyInstance): Promise<void> {
         clientName: row.client.firstName,
         enrollmentNumber: row.enrollment.number,
         dueDate: row.item.dueDate,
-        amountKop: row.item.amountKop,
+        amountKop: dueKop(row.item),
         modules: row.item.modulePositions,
         status: row.item.status,
       })),
@@ -228,7 +305,7 @@ export async function courseRoutes(app: FastifyInstance): Promise<void> {
         refundedKop: row.enrollment.refundedKop,
         priceKop: course.priceKop,
         accessPaused: Boolean(row.enrollment.accessPausedAt),
-        nextDue: upcoming ? { date: upcoming.dueDate, amountKop: upcoming.amountKop, status: upcoming.status } : null,
+        nextDue: upcoming ? { date: upcoming.dueDate, amountKop: dueKop(upcoming), status: upcoming.status } : null,
       };
     });
   });

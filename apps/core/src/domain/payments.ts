@@ -1,6 +1,6 @@
 import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { clients, enrollments, events, payments, plans, receipts, rescueCases, scheduleItems } from "@flexcourse/db";
-import { formatRub, kopToValue } from "@flexcourse/shared";
+import { allocatePayment, formatRub, kopToValue, lessonsLabel, type PaymentLine } from "@flexcourse/shared";
 import { nowFor } from "../clock.js";
 import { decryptOrNull } from "../crypto.js";
 import { db, isUniqueViolation } from "../db.js";
@@ -8,11 +8,11 @@ import { buildReceipt, findPaymentByKey, makeOurKey, parsePayment, paymentDescri
 import { logStep, type LogContext } from "../mcplog.js";
 import { getSeller, mcpFor, type SellerRow } from "../sellers.js";
 import { InlineKeyboard, retireMessage, sendToClient } from "../bot/send.js";
-import { lessonsKeyboard, sendInvite } from "./access.js";
-import { loadCourse, type ClientRow, type CourseBundle, type EnrollmentRow, type ItemRow } from "./context.js";
+import { lessonsKeyboard, openedLessons, sendInvite } from "./access.js";
+import { accessOf, dueKop, loadCourse, netPaidOf, priceLessonsOf, priceModules, type ClientRow, type CourseBundle, type EnrollmentRow, type ItemRow } from "./context.js";
 
 export type PaymentRow = typeof payments.$inferSelect;
-export type PaymentKind = "first" | "recurring" | "link" | "pay_now";
+export type PaymentKind = "first" | "recurring" | "link" | "pay_now" | "lessons";
 
 export type ExecContext = {
   seller: SellerRow;
@@ -45,9 +45,10 @@ export function logContext(ctx: Pick<ExecContext, "seller" | "bundle" | "client"
   };
 }
 
+/** Платёж в обработке по пункту графика. Успешные не мешают: пункт могут оплачивать по урокам, остаток считает dueKop. */
 export async function activePaymentFor(itemId: string): Promise<PaymentRow | undefined> {
   return db.query.payments.findFirst({
-    where: and(eq(payments.scheduleItemId, itemId), inArray(payments.status, ["creating", "pending", "unknown", "succeeded"])),
+    where: and(eq(payments.scheduleItemId, itemId), inArray(payments.status, ["creating", "pending", "unknown"])),
   });
 }
 
@@ -68,8 +69,35 @@ export function moduleLabel(modules: number[]): string {
   return modules.length === 1 ? `модуль ${modules[0]}` : `модули ${modules.join(", ")}`;
 }
 
+/** Строки платежа по частям и урокам с учётом уже внесённого; сумма строк равна сумме платежа. */
+export function paymentLines(bundle: CourseBundle, netKop: number, amountKop: number): PaymentLine[] {
+  return allocatePayment(priceModules(bundle), priceLessonsOf(bundle), netKop, amountKop);
+}
+
+/** «модуль 1», «модуль 1, уроки 2–3», «модуль 2, доплата». */
+export function lineLabel(line: PaymentLine): string {
+  if (line.whole) return `модуль ${line.module}`;
+  return line.lessons.length ? `модуль ${line.module}, ${lessonsLabel(line.lessons)}` : `модуль ${line.module}, доплата`;
+}
+
+export function paymentLabel(lines: PaymentLine[]): string {
+  const whole = lines.filter((line) => line.whole).map((line) => line.module);
+  const parts = lines.filter((line) => !line.whole).map(lineLabel);
+  return [...(whole.length ? [moduleLabel(whole)] : []), ...parts].join(" и ") || "курс";
+}
+
+export function receiptLines(bundle: CourseBundle, netKop: number, amountKop: number): { description: string; amountKop: number }[] {
+  const itemName = bundle.course.receiptItemName || bundle.course.title;
+  return paymentLines(bundle, netKop, amountKop).map((line) => ({ description: `${itemName}, ${lineLabel(line)}`, amountKop: line.amountKop }));
+}
+
 /** Готовит аргументы, резервирует строку платежа и вызывает create_payment в MCP магазина продавца. */
-export async function executePayment(ctx: ExecContext, item: ItemRow, kind: PaymentKind, options: { savedMethod?: boolean } = {}): Promise<ExecResult> {
+export async function executePayment(
+  ctx: ExecContext,
+  item: ItemRow,
+  kind: PaymentKind,
+  options: { savedMethod?: boolean; amountKop?: number } = {},
+): Promise<ExecResult> {
   const connection = mcpFor(ctx.seller);
   if (!connection) return { ok: false, code: "NO_MCP", reason: "у продавца не подключён магазин" };
   const caps = ctx.seller.mcpCapabilities;
@@ -77,6 +105,8 @@ export async function executePayment(ctx: ExecContext, item: ItemRow, kind: Paym
   const useSaved = kind === "recurring" || Boolean(options.savedMethod);
   if (caps?.receipt && !phone) return { ok: false, code: "NO_CONTACT", reason: "нет контакта для чека" };
   if (useSaved && !ctx.enrollment.paymentMethodId) return { ok: false, code: "NO_METHOD", reason: "карта не сохранена" };
+  const amountKop = options.amountKop ?? dueKop(item);
+  if (amountKop <= 0) return { ok: false, code: "NOTHING_DUE", reason: "по этому пункту графика всё внесено" };
 
   const [{ attempts } = { attempts: 0 }] = await db.select({ attempts: count() }).from(payments).where(eq(payments.scheduleItemId, item.id));
   const ourKey = makeOurKey(ctx.enrollment.number, item.seq, attempts);
@@ -91,7 +121,7 @@ export async function executePayment(ctx: ExecContext, item: ItemRow, kind: Paym
         enrollmentId: ctx.enrollment.id,
         scheduleItemId: item.id,
         kind,
-        amountKop: item.amountKop,
+        amountKop,
         status: "creating",
         ourKey,
         stepId: ctx.stepId,
@@ -104,21 +134,17 @@ export async function executePayment(ctx: ExecContext, item: ItemRow, kind: Paym
 
   const additions: string[] = ["описание с ключом записи"];
   const args: Record<string, unknown> = {
-    amount: { value: kopToValue(item.amountKop), currency: "RUB" },
+    amount: { value: kopToValue(amountKop), currency: "RUB" },
     description: paymentDescription(ctx.bundle.course.title, item.seq, total, ctx.enrollment.number, ourKey),
   };
   if (caps?.receipt && phone) {
-    const itemName = ctx.bundle.course.receiptItemName || ctx.bundle.course.title;
     args.receipt = buildReceipt({
       phone,
       taxSystemCode: ctx.seller.taxSystemCode,
       vatCode: ctx.bundle.course.vatCode,
       paymentSubject: ctx.bundle.course.paymentSubject,
       paymentMode: ctx.bundle.course.paymentMode,
-      items: item.modulePositions.map((position) => ({
-        description: `${itemName}, модуль ${position}`,
-        amountKop: ctx.bundle.modules.find((module) => module.position === position)?.priceKop ?? 0,
-      })),
+      items: receiptLines(ctx.bundle, await netPaidOf(ctx.enrollment), amountKop),
     });
     additions.push("чек с контактом из формы");
   }
@@ -161,7 +187,7 @@ export async function executePayment(ctx: ExecContext, item: ItemRow, kind: Paym
     tool: "create_payment",
     args: { id: parsed.id, status: parsed.status },
     status: parsed.status,
-    summary: `${formatRub(item.amountKop)}, ${parsed.status}${parsed.confirmationUrl ? ", ссылка на оплату" : ""}`,
+    summary: `${formatRub(amountKop)}, ${parsed.status}${parsed.confirmationUrl ? ", ссылка на оплату" : ""}`,
     durationMs: result.durationMs,
   });
   if (parsed.status === "succeeded" || parsed.status === "canceled") await applyPaymentStatus(updated!.id, parsed);
@@ -197,16 +223,26 @@ async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promis
     if (!payment) return null;
     const [enrollment] = await tx.select().from(enrollments).where(eq(enrollments.id, payment.enrollmentId)).for("update");
     let item: ItemRow | undefined;
+    let settled = true;
     if (payment.scheduleItemId) {
-      [item] = await tx.update(scheduleItems).set({ status: "paid", nextRetryAt: null }).where(eq(scheduleItems.id, payment.scheduleItemId)).returning();
+      const [current] = await tx.select().from(scheduleItems).where(eq(scheduleItems.id, payment.scheduleItemId));
+      const paidKop = (current?.paidKop ?? 0) + payment.amountKop;
+      settled = !current || paidKop >= current.amountKop;
+      [item] = await tx
+        .update(scheduleItems)
+        .set({ paidKop, ...(settled ? { status: "paid", nextRetryAt: null } : {}) })
+        .where(eq(scheduleItems.id, payment.scheduleItemId))
+        .returning();
     }
     const wasPaused = Boolean(enrollment!.accessPausedAt);
+    const starting = ["negotiating", "awaiting_first_payment"].includes(enrollment!.status);
     const [updated] = await tx
       .update(enrollments)
       .set({
         paidKop: sql`${enrollments.paidKop} + ${payment.amountKop}`,
-        status: "active",
-        accessPausedAt: null,
+        // Купленный урок не закрывает отказ по плановому платежу: пауза и статус снимаются, когда пункт оплачен целиком.
+        ...(settled || starting ? { status: "active" } : {}),
+        ...(settled ? { accessPausedAt: null } : {}),
         accessStartedAt: enrollment!.accessStartedAt ?? new Date(),
         ...(parsed.paymentMethodId && payment.kind !== "recurring" ? { paymentMethodId: parsed.paymentMethodId } : {}),
         updatedAt: new Date(),
@@ -214,7 +250,7 @@ async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promis
       .where(eq(enrollments.id, payment.enrollmentId))
       .returning();
     let savedVia: string | null = null;
-    if (item) {
+    if (item && settled) {
       const open = await tx
         .select()
         .from(rescueCases)
@@ -246,7 +282,7 @@ async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promis
       type: savedVia ? "payment_saved" : "payment_succeeded",
       data: { paymentId: payment.id, amountKop: payment.amountKop, seq: item?.seq ?? null, savedVia },
     });
-    return { payment, item, wasPaused, enrollment: updated! };
+    return { payment, item, wasPaused: wasPaused && settled, enrollment: updated! };
   });
   if (!outcome) return;
   const loaded = await loadForPayment(outcome.payment);
@@ -254,13 +290,21 @@ async function handleSucceeded(paymentId: string, parsed: ParsedPayment): Promis
   const { seller, bundle, client } = loaded;
   await retireMessage(seller, client, outcome.payment.linkMessageId);
   await fetchReceipts(seller, outcome.payment, outcome.payment.ykId ?? parsed.id);
-  const modules = outcome.item?.modulePositions ?? [];
-  const what = modules.length ? moduleLabel(modules) : "курс";
+  const access = await accessOf(outcome.enrollment, bundle);
+  const lines = paymentLines(bundle, access.netKop - outcome.payment.amountKop, outcome.payment.amountKop);
+  const opened = await openedLessons(outcome.enrollment.id);
+  const touched = new Set(lines.map((line) => line.module));
+  const visible = bundle.lessons.filter(
+    (lesson) => touched.has(lesson.modulePosition) && (access.coveredLessons.includes(lesson.position) || access.freeLessons.includes(lesson.position) || opened.has(lesson.position)),
+  );
+  const keyboard = lessonsKeyboard({ ...bundle, lessons: visible }, [...touched], opened);
+  const what = paymentLabel(lines);
+  const tail = keyboard ? " Уроки открыты ниже." : "";
   const text =
     outcome.payment.kind === "recurring"
-      ? `Списал ${formatRub(outcome.payment.amountKop)} за ${what} с сохранённой карты. Чек отправлен. Уроки открыты ниже.`
-      : `Платёж прошёл: ${formatRub(outcome.payment.amountKop)} за ${what}. Чек отправлен. Уроки открыты ниже.`;
-  await sendToClient(seller, client, text, { keyboard: lessonsKeyboard(bundle, modules) });
+      ? `Списал ${formatRub(outcome.payment.amountKop)} за ${what} с сохранённой карты. Чек отправлен.${tail}`
+      : `Платёж прошёл: ${formatRub(outcome.payment.amountKop)} за ${what}. Чек отправлен.${tail}`;
+  await sendToClient(seller, client, text, { keyboard });
   const firstAccess = outcome.payment.kind === "first" || outcome.wasPaused;
   if (firstAccess) {
     const invited = await sendInvite(seller, client, outcome.enrollment, outcome.wasPaused ? "Доступ возвращён." : "Добро пожаловать в поток.");
@@ -284,9 +328,12 @@ async function handleCanceled(paymentId: string): Promise<void> {
   const item = await db.query.scheduleItems.findFirst({ where: eq(scheduleItems.id, payment.scheduleItemId) });
   if (!item) return;
 
-  if (payment.kind === "first") {
+  if (payment.kind === "first" || payment.kind === "lessons") {
     await sendToClient(seller, client, `Оплата ${formatRub(payment.amountKop)} не прошла. Можно попробовать ещё раз той же или другой картой.`, {
-      keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(payment.amountKop)}`, `pay_now:${item.id}`),
+      keyboard:
+        payment.kind === "lessons"
+          ? new InlineKeyboard().text("Мои уроки", `lessons:${bundle.course.id}`)
+          : new InlineKeyboard().text(`Оплатить ${formatRub(payment.amountKop)}`, `pay_now:${item.id}`),
     });
     return;
   }
@@ -299,13 +346,13 @@ async function handleCanceled(paymentId: string): Promise<void> {
   const rescueUntil = item.rescueUntil ?? new Date(now.getTime() + Math.max(bundle.pace.rescue.rescue_days * 86_400_000, lastRetryMs + 12 * 3600_000));
   await db.update(scheduleItems).set({ status: "failed", attempts, nextRetryAt: nextRetry, rescueUntil }).where(eq(scheduleItems.id, item.id));
   await db.update(enrollments).set({ status: "attention", updatedAt: new Date() }).where(and(eq(enrollments.id, enrollment.id), inArray(enrollments.status, ["active", "awaiting_first_payment"])));
-  const [rescue] = await db.insert(rescueCases).values({ enrollmentId: enrollment.id, scheduleItemId: item.id, amountKop: item.amountKop }).onConflictDoNothing().returning();
+  const [rescue] = await db.insert(rescueCases).values({ enrollmentId: enrollment.id, scheduleItemId: item.id, amountKop: payment.amountKop }).onConflictDoNothing().returning();
   await db.insert(events).values({
     sellerId: seller.id,
     courseId: bundle.course.id,
     enrollmentId: enrollment.id,
     type: "charge_failed",
-    data: { seq: item.seq, modules: item.modulePositions, attempt: attempts, amountKop: item.amountKop },
+    data: { seq: item.seq, modules: item.modulePositions, attempt: attempts, amountKop: payment.amountKop },
     virtualAt: now,
   });
   if (rescue) {
@@ -314,9 +361,9 @@ async function handleCanceled(paymentId: string): Promise<void> {
       seller,
       client,
       courseId: bundle.course.id,
-      event: `Банк отклонил списание ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)} (платёж ${item.seq} графика). Напиши клиенту первым: спокойно сообщи об отказе, без обвинений, и предложи перенести дату внутри правил курса, оплатить сейчас по ссылке или сменить карту. Даты проверяй через validate_plan.`,
-      fallback: `Списание ${formatRub(item.amountKop)} за ${moduleLabel(item.modulePositions)} не прошло. Платёж можно перенести: назовите удобную дату, я проверю её по правилам курса. Или оплатите сейчас кнопкой.`,
-      keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(item.amountKop)} сейчас`, `pay_now:${item.id}`),
+      event: `Банк отклонил списание ${formatRub(payment.amountKop)} за ${moduleLabel(item.modulePositions)} (платёж ${item.seq} графика). Напиши клиенту первым: спокойно сообщи об отказе, без обвинений, и предложи перенести дату внутри правил курса, оплатить сейчас по ссылке или сменить карту. Даты проверяй через validate_plan.`,
+      fallback: `Списание ${formatRub(payment.amountKop)} за ${moduleLabel(item.modulePositions)} не прошло. Платёж можно перенести: назовите удобную дату, я проверю её по правилам курса. Или оплатите сейчас кнопкой.`,
+      keyboard: new InlineKeyboard().text(`Оплатить ${formatRub(payment.amountKop)} сейчас`, `pay_now:${item.id}`),
       refStepId: payment.stepId,
     });
   }

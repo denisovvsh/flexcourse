@@ -23,6 +23,8 @@
 - `PATCH /api/sellers/:sellerId` `{ name?, tone?, taxSystemCode? }` → `Seller`
 - `PUT /api/sellers/:sellerId/secrets` `{ botToken?, mcpToken?, openRouterKey? }` → `{ seller: Seller, checks: { bot?, mcp?, llm? } }`; каждая проверка `{ ok, status, detail }`
 - `POST /api/sellers/:sellerId/check` → `{ seller, checks: { bot, mcp, llm } }`
+- `GET /api/sellers/:sellerId/removal` → `{ courses, clients, paidPayments, scheduledPayments, inFlight }` — что пропадёт при удалении, для окна подтверждения
+- `DELETE /api/sellers/:sellerId` → `{ ok }`: продавец с курсами, клиентами, перепиской, платежами и журналами; вебхук бота снимается, если тот же бот не подключён у другого продавца. Пока есть платёж в обработке — 409 `PAYMENT_IN_FLIGHT`
 
 `Seller`: `{ id, name, tone, isDemo, botUsername, botToken, mcpToken, openRouterKey (маски «••••1234»), botStatus, mcpStatus, llmStatus ("missing" | "unchecked" | "ok" | "error"), chargeMode ("auto" | "link"), capabilities: { tools[], savePaymentMethod, paymentMethodId, receipt, refund, receipts, checkedAt } | null, taxSystemCode, courseCount }`
 
@@ -32,7 +34,12 @@
 - `POST /api/sellers/:sellerId/courses/parse` `{ phrase }` → `{ draft: CourseDraft, elapsedMs }`; отказ 422 с `code` `UNSUPPORTED_TERM` (штраф, проценты), `NO_LLM_KEY`, `BAD_DRAFT`, `SUM_MISMATCH`
 - `POST /api/sellers/:sellerId/courses` `{ phrase, draft: CourseDraft, vatCode }` → `Course` (кнопка «Проверил, сохранить»)
 - `GET /api/courses/:courseId` → `Course & { sellerName, botUsername, deepLink, modules[], lessons[], chat }`
-- `PATCH /api/courses/:courseId` `{ title?, description?, story?, coverUrl?, vatCode?, receiptItemName?, refundMethod?, durationWeeks? }`
+- `PATCH /api/courses/:courseId` `{ title?, description?, story?, vatCode?, receiptItemName?, refundMethod?, durationWeeks? }`
+- `PUT /api/courses/:courseId/cover` — тело запроса сам JPEG (`Content-Type: image/jpeg`), до 1 МБ, от 640×360 до 1280×720; кабинет обрезает картинку в браузере. Ответ `{ width, height, url }`; 422 `COVER_TYPE` (не JPEG) или `COVER_SIZE`
+- `GET /api/courses/:courseId/cover` → JPEG; в `GET /api/courses/:courseId` поле `cover: { url, width, height } | null`
+- `DELETE /api/courses/:courseId/cover` → `{ ok }`. Бот присылает обложку фото перед описанием курса и дальше отправляет её по `file_id`
+- `GET /api/courses/:courseId/removal` → `{ courses, clients, paidPayments, scheduledPayments, inFlight }`
+- `DELETE /api/courses/:courseId` → `{ ok, sellerId }`: курс с записями, графиками, платежами и журналами; 409 `PAYMENT_IN_FLIGHT`, пока есть платёж в обработке. Платежи и чеки в ЮKassa не трогаются
 - `PUT /api/courses/:courseId/modules` `{ priceRub, modules: [{ title, priceRub, units }] }` (сумма частей = цене, иначе 422 `SUM_MISMATCH`; при записях 422 `HAS_ENROLLMENTS`)
 - `PUT /api/courses/:courseId/lessons` `{ lessons: [{ title, body, materialUrl, modulePosition }] }`
 - `PUT /api/courses/:courseId/policy` `{ pace: PacePolicy, paceText? }`

@@ -1,12 +1,17 @@
-import { asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { courses, sellers } from "@flexcourse/db";
 import { mask } from "../../crypto.js";
 import { db } from "../../db.js";
-import { botToken, checkAll, checkBot, checkMcp, checkOpenRouter, mcpToken, openRouterKey, saveSecrets, type SellerRow } from "../../sellers.js";
+import { botToken, checkAll, checkBot, checkMcp, checkOpenRouter, mcpToken, openRouterKey, saveSecrets, telegramApi, type SellerRow } from "../../sellers.js";
 import { refreshBot } from "../../bot/registry.js";
+import { removalSummary, removeSeller } from "../../domain/removal.js";
+import { dropConnection } from "../../mcp/client.js";
 import { requireAccount, sellerOf } from "../auth.js";
+import { conflict } from "../errors.js";
+
+export const IN_FLIGHT_MESSAGE = "Есть платёж в обработке. Дождитесь ответа ЮKassa и удалите снова.";
 
 export function publicSeller(seller: SellerRow, courseCount?: number) {
   return {
@@ -74,6 +79,23 @@ export async function sellerRoutes(app: FastifyInstance): Promise<void> {
     if (body.openRouterKey) checks.llm = await checkOpenRouter(fresh);
     const after = (await db.query.sellers.findFirst({ where: eq(sellers.id, seller.id) }))!;
     return { seller: publicSeller(after), checks };
+  });
+
+  app.get("/api/sellers/:sellerId/removal", async (request) => {
+    const seller = await sellerOf(request, (request.params as { sellerId: string }).sellerId);
+    return removalSummary({ sellerIds: [seller.id] });
+  });
+
+  app.delete("/api/sellers/:sellerId", async (request) => {
+    const seller = await sellerOf(request, (request.params as { sellerId: string }).sellerId);
+    if ((await removalSummary({ sellerIds: [seller.id] })).inFlight) throw conflict(IN_FLIGHT_MESSAGE, "PAYMENT_IN_FLIGHT");
+    const api = telegramApi(seller);
+    const botShared = seller.botId ? await db.query.sellers.findFirst({ where: and(eq(sellers.botId, seller.botId), ne(sellers.id, seller.id)) }) : undefined;
+    await removeSeller(seller.id);
+    await refreshBot(seller.id);
+    dropConnection(seller.id);
+    if (api && !botShared) await api.deleteWebhook().catch(() => undefined);
+    return { ok: true };
   });
 
   app.post("/api/sellers/:sellerId/check", async (request) => {

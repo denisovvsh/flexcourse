@@ -2,7 +2,7 @@ import { and, eq, inArray, max, sql } from "drizzle-orm";
 import { approvals, enrollments, events, plans, rescueCases, scheduleItems } from "@flexcourse/db";
 import { validatePlan, type DraftItem, type ValidatePlanResult } from "@flexcourse/shared";
 import { db } from "../db.js";
-import { currentPlan, paidModulesOf, type CourseBundle, type EnrollmentRow, type PlanRow } from "./context.js";
+import { accessOf, currentPlan, priceModules, type CourseBundle, type EnrollmentRow, type PlanRow } from "./context.js";
 
 const UNPAID_ITEM = ["scheduled", "notified", "failed", "rescue", "unpaid"];
 
@@ -23,14 +23,16 @@ export async function createDraft(input: {
   stepId: string;
   reason?: string;
 }): Promise<{ draft: PlanRow; result: ValidatePlanResult }> {
-  const paidModules = await paidModulesOf(input.enrollment.id);
+  const access = await accessOf(input.enrollment, input.bundle);
   const current = await currentPlan(input.enrollment);
   const kind: "initial" | "revision" = current?.plan.status === "active" ? "revision" : "initial";
-  const paidDates = await lastPaidDate(input.enrollment.id);
+  const paidDates = input.enrollment.status === "refunded" ? { first: null, last: null } : await lastPaidDate(input.enrollment.id);
   const previousPlan = current?.items.filter((item) => UNPAID_ITEM.includes(item.status)).map((item) => ({ dueDate: item.dueDate, modules: item.modulePositions }));
+  const partial = access.currentModule !== null ? (access.coveredKop[access.currentModule] ?? 0) : 0;
   const result = validatePlan({
-    modules: input.bundle.modules.map((module) => ({ position: module.position, priceKop: module.priceKop })),
-    paidModules,
+    modules: priceModules(input.bundle),
+    paidModules: [],
+    creditKop: access.netKop,
     items: input.items,
     pace: input.bundle.pace,
     today: input.today,
@@ -59,6 +61,7 @@ export async function createDraft(input: {
         violations: result.violations,
         shiftDays: result.shiftDays,
         countsAsPause: result.countsAsPause,
+        ...(partial ? { partial: { module: access.currentModule, kop: partial } } : {}),
       },
       stepId: input.stepId,
     })
@@ -74,13 +77,24 @@ export async function markPlan(planId: string, status: "pending_client" | "pendi
   await db.update(plans).set({ status }).where(eq(plans.id, planId));
 }
 
-/** Делает план активным: старый уходит в superseded, неоплаченные пункты старого — в carried. */
+/**
+ * Делает план активным: старый уходит в superseded, неоплаченные пункты старого — в carried.
+ * Если запись была в возврате, клиент вернулся: оплаченные пункты прошлого периода становятся refunded,
+ * их удержанный остаток уже засчитан в суммы нового графика.
+ */
 export async function activatePlan(planId: string): Promise<{ plan: PlanRow; enrollment: EnrollmentRow } | null> {
   return db.transaction(async (tx) => {
     const plan = await tx.query.plans.findFirst({ where: eq(plans.id, planId) });
     if (!plan || !["draft", "pending_client", "pending_owner"].includes(plan.status)) return null;
     const [enrollment] = await tx.select().from(enrollments).where(eq(enrollments.id, plan.enrollmentId)).for("update");
     if (!enrollment) return null;
+    const returning = enrollment.status === "refunded";
+    if (returning) {
+      await tx
+        .update(scheduleItems)
+        .set({ status: "refunded" })
+        .where(and(eq(scheduleItems.enrollmentId, enrollment.id), eq(scheduleItems.status, "paid")));
+    }
     if (enrollment.currentPlanId) {
       await tx.update(plans).set({ status: "superseded" }).where(and(eq(plans.id, enrollment.currentPlanId), eq(plans.status, "active")));
       await tx
@@ -108,7 +122,7 @@ export async function activatePlan(planId: string): Promise<{ plan: PlanRow; enr
       .set({
         currentPlanId: plan.id,
         status: nextStatus,
-        pausesUsed: validation.countsAsPause ? sql`${enrollments.pausesUsed} + 1` : enrollments.pausesUsed,
+        pausesUsed: returning ? 0 : validation.countsAsPause ? sql`${enrollments.pausesUsed} + 1` : enrollments.pausesUsed,
         updatedAt: new Date(),
       })
       .where(eq(enrollments.id, enrollment.id))
@@ -124,7 +138,7 @@ export async function activatePlan(planId: string): Promise<{ plan: PlanRow; enr
       courseId: enrollment.courseId,
       enrollmentId: enrollment.id,
       type: plan.kind === "initial" ? "plan_activated" : "plan_revision_activated",
-      data: { planId: plan.id, version: plan.version },
+      data: { planId: plan.id, version: plan.version, ...(returning ? { returnedAfterRefund: true } : {}) },
     });
     return { plan: { ...plan, status: "active" }, enrollment: updated! };
   });

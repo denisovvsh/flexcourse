@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
-import { approvals, conversations, enrollments, events, payments, plans, scheduleItems } from "@flexcourse/db";
+import { and, eq, inArray, notInArray, sum } from "drizzle-orm";
+import { approvals, conversations, enrollments, events, payments, plans, refunds, scheduleItems } from "@flexcourse/db";
 import {
+  defaultPlanDates,
   formatRub,
   isIsoDate,
+  lessonOffers,
+  lessonsLabel,
   refundQuote,
   reviewCreatePayment,
   reviewRefund,
   valueToKop,
   type DraftItem,
+  type PlanItem,
   type RefundMethod,
 } from "@flexcourse/shared";
 import { InlineKeyboard } from "../bot/send.js";
@@ -16,7 +20,19 @@ import { db } from "../db.js";
 import { parsePayment } from "../mcp/payments.js";
 import { logStep, newStepId } from "../mcplog.js";
 import { mcpFor, type SellerRow } from "../sellers.js";
-import { conversationOf, currentPlan, paidModulesOf, type ClientRow, type CourseBundle, type EnrollmentRow, type ItemRow } from "../domain/context.js";
+import {
+  accessOf,
+  conversationOf,
+  creditOf,
+  currentPlan,
+  dueKop,
+  type Access,
+  type ClientRow,
+  type CourseBundle,
+  type EnrollmentRow,
+  type ItemRow,
+  type PlanRow,
+} from "../domain/context.js";
 import { activePaymentFor, applyPaymentStatus, clientPhone, executePayment, logContext, type PaymentKind } from "../domain/payments.js";
 import { createDraft, getPlan, markPlan, requestPlanApproval } from "../domain/plans.js";
 import { notifyOwner } from "../domain/owner.js";
@@ -56,6 +72,17 @@ export async function nextPayableItem(enrollment: EnrollmentRow): Promise<ItemRo
   return plan.items.find((item) => UNPAID.includes(item.status)) ?? null;
 }
 
+export type BuyOffer = { count: number; amountKop: number; lessons: number[]; label: string };
+
+/** Покупка уроков текущей части вперёд: один урок, два, … Только внутри ближайшего пункта графика. */
+export async function buyOffers(ctx: Pick<TurnContext, "bundle" | "enrollment">, item: ItemRow): Promise<BuyOffer[]> {
+  const access = await accessOf(ctx.enrollment, ctx.bundle);
+  if (access.currentModule === null || !item.modulePositions.includes(access.currentModule)) return [];
+  return lessonOffers(access)
+    .filter((offer) => offer.amountKop <= dueKop(item))
+    .map((offer) => ({ ...offer, label: `${offer.count === 1 ? "одному уроку" : `${offer.count} урокам`} модуля ${access.currentModule} (${lessonsLabel(offer.lessons)})` }));
+}
+
 function parseArgs(raw: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(raw || "{}") as unknown;
@@ -88,9 +115,12 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
     ctx.ui.linkPaymentId = active.id;
     return { ok: false, code: "DUPLICATE", reason: "ссылка на этот платёж уже есть, система покажет её кнопкой" };
   }
+  const remaining = item ? dueKop(item) : null;
+  const offer = item ? (await buyOffers(ctx, item)).find((option) => option.amountKop === requestedKop && option.amountKop < remaining!) : undefined;
+  const expectedKop = offer ? offer.amountKop : remaining;
   const decision = reviewCreatePayment({
     requestedKop,
-    expectedKop: item?.amountKop ?? null,
+    expectedKop,
     planActive: Boolean(item),
     consentGiven: Boolean(enrollment.consentStepId),
     contactKnown: !ctx.seller.mcpCapabilities?.receipt || Boolean(clientPhone(ctx.client)),
@@ -100,19 +130,20 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
   if (!decision.allow) {
     await logStep(log, { phase: "code_decision", actor: "code", tool: "create_payment", status: "rejected", summary: `отклонено: ${decision.reason}` });
     if (decision.code === "NO_CONTACT") ctx.ui.requestContact = true;
-    return { ok: false, code: decision.code, reason: decision.reason, expected: item ? (item.amountKop / 100).toFixed(2) : null };
+    return { ok: false, code: decision.code, reason: decision.reason, expected: remaining !== null ? (remaining / 100).toFixed(2) : null };
   }
-  const paidBefore = (await paidModulesOf(enrollment.id)).length;
+  const amountKop = expectedKop!;
+  const starting = ["negotiating", "awaiting_first_payment"].includes(enrollment.status);
   const savedCard = enrollment.chargeMode === "auto" && Boolean(enrollment.paymentMethodId) && ["failed", "rescue", "unpaid"].includes(item!.status);
-  const kind: PaymentKind = paidBefore === 0 && item!.seq === 1 ? "first" : "pay_now";
+  const kind: PaymentKind = starting ? "first" : offer ? "lessons" : "pay_now";
   await logStep(log, {
     phase: "code_decision",
     actor: "code",
     tool: "create_payment",
     status: "allowed",
-    summary: `сумма равна платежу ${item!.seq} графика (${formatRub(item!.amountKop)}), активного платежа нет; код добавит чек и ключ`,
+    summary: `${offer ? `сумма равна ${offer.label} (${formatRub(amountKop)})` : `сумма равна платежу ${item!.seq} графика (${formatRub(amountKop)})`}, активного платежа нет; код добавит чек и ключ`,
   });
-  const result = await executePayment({ ...ctx, actor, stepId, refStepId: ctx.refStepId }, item!, kind, { savedMethod: kind === "pay_now" && savedCard });
+  const result = await executePayment({ ...ctx, actor, stepId, refStepId: ctx.refStepId }, item!, kind, { savedMethod: kind === "pay_now" && savedCard, amountKop });
   if (!result.ok) {
     if (result.code !== "MCP_ERROR") {
       await logStep(log, { phase: "code_decision", actor: "code", tool: "create_payment", status: "rejected", summary: `до MCP не дошло: ${result.reason}` });
@@ -121,14 +152,14 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
   }
   if (kind === "first" && !enrollment.consentStepId) await db.update(enrollments).set({ consentStepId: stepId }).where(eq(enrollments.id, enrollment.id));
   if (result.confirmationUrl) {
-    ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(item!.amountKop)}`, result.confirmationUrl);
+    ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(amountKop)}`, result.confirmationUrl);
     ctx.ui.linkPaymentId = result.payment.id;
   }
   return {
     ok: true,
     status: result.status,
-    amount: formatRub(item!.amountKop),
-    modules: item!.modulePositions,
+    amount: formatRub(amountKop),
+    ...(offer ? { lessons: offer.lessons } : { modules: item!.modulePositions }),
     payment_id: result.payment.ykId,
     note: result.confirmationUrl ? "Ссылку на оплату система покажет клиенту кнопкой под твоим сообщением. Сам ссылку не пиши." : "Платёж создан.",
     added_by_code: result.additions,
@@ -162,8 +193,14 @@ async function gateGetPayment(ctx: TurnContext, args: Record<string, unknown>, t
 
 export async function computeQuote(ctx: TurnContext) {
   const enrollment = await reloadEnrollment(ctx);
-  const paidModules = await paidModulesOf(enrollment.id);
+  const access = await accessOf(enrollment, ctx.bundle);
   const succeeded = await db.select().from(payments).where(and(eq(payments.enrollmentId, enrollment.id), eq(payments.status, "succeeded")));
+  const returned = await db
+    .select({ paymentId: refunds.paymentId, total: sum(refunds.amountKop) })
+    .from(refunds)
+    .where(and(eq(refunds.enrollmentId, enrollment.id), notInArray(refunds.status, ["canceled", "failed"])))
+    .groupBy(refunds.paymentId);
+  const returnedBy = new Map(returned.map((row) => [row.paymentId, Number(row.total ?? 0)]));
   const opened = await db.query.lessonProgress.findMany({ where: (table, { eq: equal }) => equal(table.enrollmentId, enrollment.id) });
   return refundQuote({
     totalKop: ctx.bundle.course.priceKop,
@@ -173,15 +210,18 @@ export async function computeQuote(ctx: TurnContext) {
       units: module.units,
       lessons: ctx.bundle.lessons.filter((lesson) => lesson.modulePosition === module.position).map((lesson) => lesson.position),
     })),
-    paidModules,
-    payments: succeeded.map((payment) => ({ id: payment.id, amountKop: payment.amountKop, refundedKop: 0, paidAt: payment.updatedAt.toISOString() })),
+    paidModules: access.paidModules,
+    coveredKopByModule: access.coveredKop,
+    payments: succeeded.map((payment) => ({ id: payment.id, amountKop: payment.amountKop, refundedKop: returnedBy.get(payment.id) ?? 0, paidAt: payment.updatedAt.toISOString() })),
     openedLessons: opened.map((row) => row.lessonPosition),
+    freeLessons: ctx.bundle.lessons.filter((lesson) => lesson.isFree).map((lesson) => lesson.position),
     totalLessons: ctx.bundle.lessons.length,
     durationWeeks: ctx.bundle.course.durationWeeks,
     accessStartedAt: enrollment.accessStartedAt?.toISOString() ?? null,
     now: ctx.now.toISOString(),
     method: ctx.bundle.course.refundMethod as RefundMethod,
     refundedKop: enrollment.refundedKop,
+    creditKop: await creditOf(enrollment),
   });
 }
 
@@ -234,6 +274,58 @@ export async function gateCreateRefund(ctx: TurnContext, args: Record<string, un
   return { ok: true, status: "waiting_owner", amount: formatRub(fresh!.refundKop), note: "Деньги уйдут только после решения владельца. Не обещай срок." };
 }
 
+/** «За модуль 1 уже внесено 3 000 ₽, осталось 6 000 ₽» — после покупки уроков или возврата. */
+export function partNote(access: Access): string | null {
+  if (access.currentModule === null) return null;
+  const kop = access.coveredKop[access.currentModule] ?? 0;
+  if (!kop) return null;
+  return `За модуль ${access.currentModule} уже внесено ${formatRub(kop)}, осталось ${formatRub(access.currentRemainingKop)}. Суммы графика это учитывают.`;
+}
+
+async function partNoteFor(ctx: TurnContext): Promise<{ credit?: string }> {
+  const note = partNote(await accessOf(ctx.enrollment, ctx.bundle));
+  return note ? { credit: note } : {};
+}
+
+/** Показывает клиенту проверенный черновик с кнопкой согласия; прежнее предложение снимается. */
+export async function proposeDraft(ctx: TurnContext, draft: PlanRow): Promise<string> {
+  await db.update(plans).set({ status: "rejected" }).where(and(eq(plans.enrollmentId, ctx.enrollment.id), eq(plans.status, "pending_client")));
+  await markPlan(draft.id, "pending_client");
+  const label = draft.kind === "revision" ? "Принять новый график" : ctx.enrollment.chargeMode === "auto" ? "Согласен на списания по графику" : "Согласен с графиком";
+  ctx.ui.keyboard = new InlineKeyboard().text(label, `${draft.kind === "revision" ? "accept_plan" : "consent"}:${draft.id}`);
+  await db.insert(events).values({ sellerId: ctx.seller.id, courseId: ctx.bundle.course.id, enrollmentId: ctx.enrollment.id, type: draft.kind === "revision" ? "plan_revision_pending" : "plan_pending_client", data: { planId: draft.id } });
+  return label;
+}
+
+export type DefaultOffer =
+  | { ok: true; label: string; items: PlanItem[]; totalKop: number; partNote: string | null; freeLessons: string[] }
+  | { ok: false; reason: string; violations?: string[] };
+
+/** График по умолчанию: даты составляет код по правилам курса, проверяет их и показывает кнопку согласия. */
+export async function proposeDefaultPlan(ctx: TurnContext): Promise<DefaultOffer> {
+  const enrollment = await reloadEnrollment(ctx);
+  if ((await currentPlan(enrollment))?.plan.status === "active") return { ok: false, reason: "график уже принят, изменения — через validate_plan" };
+  const access = await accessOf(enrollment, ctx.bundle);
+  const unpaid = ctx.bundle.modules.map((module) => module.position).filter((position) => !access.paidModules.includes(position));
+  if (!unpaid.length) return { ok: false, reason: "курс уже оплачен" };
+  const items = defaultPlanDates(ctx.today, unpaid, ctx.bundle.pace, ctx.bundle.course.durationWeeks);
+  const stepId = newStepId();
+  const { draft, result } = await createDraft({ enrollment, bundle: ctx.bundle, items, today: ctx.today, stepId, reason: "график по умолчанию по правилам курса" });
+  const violations = result.violations.map((violation) => violation.message);
+  await logStep(logContext({ ...ctx, stepId }), {
+    phase: "code_decision",
+    actor: "code",
+    tool: "validate_plan",
+    args: { items: result.normalized.map((item) => ({ date: item.dueDate, modules: item.modules })) },
+    status: result.withinPolicy ? "within_policy" : "rejected",
+    summary: result.withinPolicy ? `график по умолчанию v${draft.version} в правилах, итого ${formatRub(result.totalKop)}` : violations.join("; ").slice(0, 300),
+  });
+  if (!result.withinPolicy) return { ok: false, reason: "график по умолчанию не прошёл правила курса, предложи даты через validate_plan", violations };
+  const label = await proposeDraft(ctx, draft);
+  const freeLessons = ctx.bundle.lessons.filter((lesson) => access.freeLessons.includes(lesson.position)).map((lesson) => `Урок ${lesson.position}. ${lesson.title}`);
+  return { ok: true, label, items: result.normalized, totalKop: result.totalKop, partNote: partNote(access), freeLessons };
+}
+
 export async function runTool(ctx: TurnContext, name: string, rawArgs: string): Promise<string> {
   const args = parseArgs(rawArgs);
   if (!args) return json({ ok: false, reason: "аргументы не JSON" });
@@ -267,6 +359,7 @@ export async function runTool(ctx: TurnContext, name: string, rawArgs: string): 
         violations: result.violations.map((violation) => ({ severity: violation.severity === "hard" ? "нельзя" : "нужен владелец", message: violation.message })),
         items: result.normalized.map((item) => ({ date: item.dueDate, modules: item.modules, amount: formatRub(item.amountKop) })),
         total: formatRub(result.totalKop),
+        ...(await partNoteFor(ctx)),
       });
     }
     case "propose_plan": {
@@ -274,13 +367,20 @@ export async function runTool(ctx: TurnContext, name: string, rawArgs: string): 
       if (!draft || draft.enrollmentId !== ctx.enrollment.id || draft.status !== "draft") return json({ ok: false, reason: "нет такого черновика" });
       const validation = draft.validation as { withinPolicy?: boolean };
       if (!validation.withinPolicy) return json({ ok: false, reason: "график вне правил: предложи другие даты или request_owner_approval" });
-      await db.update(plans).set({ status: "rejected" }).where(and(eq(plans.enrollmentId, ctx.enrollment.id), eq(plans.status, "pending_client")));
-      await markPlan(draft.id, "pending_client");
-      const label =
-        draft.kind === "revision" ? "Принять новый график" : ctx.enrollment.chargeMode === "auto" ? "Согласен на списания по графику" : "Согласен с графиком";
-      ctx.ui.keyboard = new InlineKeyboard().text(label, `${draft.kind === "revision" ? "accept_plan" : "consent"}:${draft.id}`);
-      await db.insert(events).values({ sellerId: ctx.seller.id, courseId: ctx.bundle.course.id, enrollmentId: ctx.enrollment.id, type: draft.kind === "revision" ? "plan_revision_pending" : "plan_pending_client", data: { planId: draft.id } });
+      const label = await proposeDraft(ctx, draft);
       return json({ ok: true, note: `Кнопка «${label}» появится под твоим сообщением. Перечисли даты и суммы из validate_plan и попроси нажать кнопку.` });
+    }
+    case "default_plan": {
+      const offer = await proposeDefaultPlan(ctx);
+      if (!offer.ok) return json(offer);
+      return json({
+        ok: true,
+        items: offer.items.map((item) => ({ date: item.dueDate, modules: item.modules, amount: formatRub(item.amountKop) })),
+        total: formatRub(offer.totalKop),
+        ...(offer.partNote ? { credit: offer.partNote } : {}),
+        free_lessons: offer.freeLessons,
+        note: `Кнопка «${offer.label}» появится под сообщением. Перечисли даты и суммы и скажи: даты следующих платежей можно поменять под себя, проходить курс в своём темпе и платить частями, хоть по одному уроку.`,
+      });
     }
     case "request_owner_approval": {
       const draft = await getPlan(String(args.draft_id ?? ""));

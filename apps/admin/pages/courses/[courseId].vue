@@ -10,6 +10,14 @@ const course = ref<CourseDetails | null>(null);
 const pendingApprovals = ref(0);
 const notFound = ref(false);
 const loadFailed = ref(false);
+const deleteOpen = ref(false);
+
+async function onDeleted() {
+  const sellerId = course.value?.sellerId;
+  if (!sellerId) return navigateTo("/cabinet", { replace: true });
+  await Promise.all([useSellerCourses().load(sellerId, { silent: true }), useSellers().refresh()]).catch(() => undefined);
+  await navigateTo(`/sellers/${sellerId}`, { replace: true });
+}
 
 useHead({ title: computed(() => (course.value ? `${course.value.title} — Flexcourse` : "Курс — Flexcourse")) });
 
@@ -62,7 +70,7 @@ const links = computed(() => {
     <UCard v-if="notFound" class="mx-auto max-w-lg text-center">
       <h1 class="text-lg font-semibold">Курс не найден</h1>
       <p class="mt-1 text-sm text-gray-500">Возможно, он принадлежит другому аккаунту.</p>
-      <UButton to="/" class="mt-4" color="gray">На главную</UButton>
+      <UButton to="/cabinet" class="mt-4" color="gray">В кабинет</UButton>
     </UCard>
 
     <UCard v-else-if="loadFailed" class="mx-auto max-w-lg text-center">
@@ -84,14 +92,26 @@ const links = computed(() => {
               {{ formatRub(course.priceKop) }} · {{ countWord(course.modules.length, ["часть", "части", "частей"]) }} · {{ countWord(course.durationWeeks, ["неделя", "недели", "недель"]) }}
             </p>
           </div>
-          <div v-if="course.deepLink" class="flex flex-col items-start gap-1 sm:items-end">
-            <UButton :to="course.deepLink" target="_blank" rel="noopener noreferrer" color="gray" variant="solid" icon="i-heroicons-paper-airplane" trailing-icon="i-heroicons-arrow-top-right-on-square">
-              Открыть бота
-            </UButton>
-            <code class="max-w-full truncate font-mono text-xs text-gray-500">{{ course.deepLink.replace("https://", "") }}</code>
+          <div class="flex flex-col items-start gap-1 sm:items-end">
+            <template v-if="course.deepLink">
+              <UButton :to="course.deepLink" target="_blank" rel="noopener noreferrer" color="gray" variant="solid" icon="i-heroicons-paper-airplane" trailing-icon="i-heroicons-arrow-top-right-on-square">
+                Открыть бота
+              </UButton>
+              <code class="max-w-full truncate font-mono text-xs text-gray-500">{{ course.deepLink.replace("https://", "") }}</code>
+            </template>
+            <UBadge v-else color="gray" variant="subtle">бот продавца не подключён</UBadge>
+            <UButton color="red" variant="ghost" size="xs" icon="i-heroicons-trash" @click="deleteOpen = true">Удалить курс</UButton>
           </div>
-          <UBadge v-else color="gray" variant="subtle">бот продавца не подключён</UBadge>
         </div>
+        <DeleteConfirmModal
+          v-if="course"
+          v-model="deleteOpen"
+          kind="course"
+          :name="course.title"
+          :summary-url="`/api/courses/${course.id}/removal`"
+          :delete-url="`/api/courses/${course.id}`"
+          @deleted="onDeleted"
+        />
         <div v-else class="space-y-2">
           <USkeleton class="h-4 w-32" />
           <USkeleton class="h-8 w-80" />
