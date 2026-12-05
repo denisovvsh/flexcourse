@@ -1,4 +1,30 @@
 {$SITE_DOMAIN} {
-  encode gzip
-  reverse_proxy core:3000
+	encode gzip
+
+	# Сертификат из ssl/ (смонтирован только на чтение). Для автоматического выпуска удалите строку tls.
+	tls /etc/caddy/ssl/certificate.crt /etc/caddy/ssl/certificate.key
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@backend path /api/* /tg/* /healthz /readyz
+	handle @backend {
+		reverse_proxy core:3000
+	}
+
+	handle {
+		root * /srv/admin
+		try_files {path} {path}/ /index.html
+		file_server
+	}
+
+	log {
+		output stdout
+		format json
+	}
 }

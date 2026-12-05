@@ -1,51 +1,96 @@
 name: flexcourse
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile.core
+  env_file: ../.env
+  environment:
+    NODE_ENV: production
+  restart: unless-stopped
+  logging: *logging
+  networks: [internal]
+
 services:
   postgres:
     image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: flexcourse
-      POSTGRES_USER: flexcourse
-      POSTGRES_PASSWORD: flexcourse
+    env_file: ../.env
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U flexcourse -d flexcourse"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
+    logging: *logging
+    networks: [internal]
+
   migrate:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.core
-    command: ["node", "--import", "tsx", "apps/core/src/migrate.ts"]
-    environment:
-      DATABASE_URL: postgres://flexcourse:flexcourse@postgres:5432/flexcourse
+    <<: *app
+    command: ["node", "--import", "tsx", "src/migrate.ts"]
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
+
+  seed:
+    <<: *app
+    command: ["node", "--import", "tsx", "src/seed.ts"]
     restart: "no"
+    profiles: ["seed"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   core:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.core
-    command: ["node", "--import", "tsx", "apps/core/src/main.ts"]
-    environment:
-      DATABASE_URL: postgres://flexcourse:flexcourse@postgres:5432/flexcourse
-      PORT: 3000
+    <<: *app
+    command: ["node", "--import", "tsx", "src/main.ts"]
     depends_on:
       migrate:
         condition: service_completed_successfully
-    ports:
-      - "3000:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
   worker:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.core
-    command: ["node", "--import", "tsx", "apps/core/src/worker.ts"]
-    environment:
-      DATABASE_URL: postgres://flexcourse:flexcourse@postgres:5432/flexcourse
+    <<: *app
+    command: ["node", "--import", "tsx", "src/worker.ts"]
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  caddy:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.caddy
+    env_file: ../.env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - ../ssl:/etc/caddy/ssl:ro
+    depends_on:
+      core:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+    networks: [internal]
+
+networks:
+  internal: {}
+
 volumes:
   pgdata: {}
+  caddy_data: {}
+  caddy_config: {}

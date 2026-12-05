@@ -1,12 +1,17 @@
 FROM node:22-alpine
 WORKDIR /app
 RUN corepack enable
-COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY apps/core/package.json apps/core/package.json
-COPY packages/shared/package.json packages/shared/package.json
 COPY apps/admin/package.json apps/admin/package.json
-RUN pnpm install --ignore-scripts
-COPY . .
+COPY packages/shared/package.json packages/shared/package.json
+COPY packages/db/package.json packages/db/package.json
+RUN pnpm install --frozen-lockfile --prod --filter "@flexcourse/core..."
+COPY packages ./packages
+COPY apps/core ./apps/core
+COPY seed ./seed
 ENV NODE_ENV=production
+WORKDIR /app/apps/core
+USER node
 EXPOSE 3000
-CMD ["node", "--import", "tsx", "apps/core/src/main.ts"]
+CMD ["node", "--import", "tsx", "src/main.ts"]

@@ -1,0 +1,16 @@
+FROM node:22-alpine AS admin
+WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY apps/admin/package.json apps/admin/package.json
+COPY apps/core/package.json apps/core/package.json
+COPY packages/shared/package.json packages/shared/package.json
+COPY packages/db/package.json packages/db/package.json
+RUN pnpm install --frozen-lockfile --filter "@flexcourse/admin..."
+COPY apps/admin ./apps/admin
+COPY packages/shared ./packages/shared
+RUN pnpm --filter @flexcourse/admin build
+
+FROM caddy:2-alpine
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=admin /app/apps/admin/.output/public /srv/admin
