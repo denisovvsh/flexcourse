@@ -72,9 +72,12 @@ async function charge(seller: SellerRow, row: Row, retry: boolean): Promise<void
     await transition(row.item.id, ["charging"], retry ? "failed" : "notified", retry ? { nextRetryAt: new Date(nowFor(seller).getTime() + 3600_000) } : {});
     return;
   }
-  if (!auto && result.confirmationUrl) {
-    await sendToClient(seller, row.client, `Сегодня платёж по графику: ${formatRub(row.item.amountKop)} за ${moduleLabel(row.item.modulePositions)}. Оплатить можно по кнопке.`, {
-      keyboard: new InlineKeyboard().url(`Оплатить ${formatRub(row.item.amountKop)}`, result.confirmationUrl),
+  if (result.confirmationUrl) {
+    const text = auto
+      ? `Банк попросил подтвердить списание ${formatRub(row.item.amountKop)} за ${moduleLabel(row.item.modulePositions)} по графику. Подтвердите по кнопке, это займёт минуту.`
+      : `Сегодня платёж по графику: ${formatRub(row.item.amountKop)} за ${moduleLabel(row.item.modulePositions)}. Оплатить можно по кнопке.`;
+    await sendToClient(seller, row.client, text, {
+      keyboard: new InlineKeyboard().url(auto ? "Подтвердить оплату" : `Оплатить ${formatRub(row.item.amountKop)}`, result.confirmationUrl),
     });
   }
 }

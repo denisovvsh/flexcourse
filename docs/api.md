@@ -55,7 +55,7 @@
 ## Машина времени (только демо-курс)
 
 - `GET /api/courses/:courseId/demo` → `{ chargeMode, clock, virtualNow, fixtures: { pmOk, pmDecline, pending: [{ kind, paymentId, url }] } | null, run, steps: [{ key, label, at, on, done }], feed: [{ at, virtual, text }], planVersions, expected, note }`
-- `POST /api/courses/:courseId/demo/prepare` → `{ pending }` (две ссылки по 100 ₽: оплатить картами 4477 и 4642)
+- `POST /api/courses/:courseId/demo/prepare` → `{ pending }` (две ссылки по 100 ₽: оплатить картами 4444 и 4642)
 - `POST /api/courses/:courseId/demo/refresh`
 - `POST /api/courses/:courseId/demo/start` `{ speed? }` → `{ ok, runId }`
 - `POST /api/courses/:courseId/demo/clock` `{ action: "pause" | "resume" | "speed" | "stop", speed? }`

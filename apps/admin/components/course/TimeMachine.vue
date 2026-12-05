@@ -5,7 +5,7 @@ const props = defineProps<{ courseId: string }>();
 
 const TIMEZONE = "Asia/Novosibirsk";
 const CARDS: Record<FixturePending["kind"], { number: string; role: string }> = {
-  pm_ok: { number: "5555 5555 5555 4477", role: "успешные списания" },
+  pm_ok: { number: "5555 5555 5555 4444", role: "успешные списания" },
   pm_decline: { number: "5555 5555 5555 4642", role: "отказ автоплатежа" },
 };
 

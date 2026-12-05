@@ -88,6 +88,7 @@ if (args.has("--charge")) {
   });
   const payment = parsePayment(result.data);
   console.log(`Автосписание: ${payment ? `${payment.id}, статус ${payment.status}` : result.error ?? result.text}`);
+  if (payment?.confirmationUrl) console.log("Банк требует подтверждения (3-D Secure): для автоплатежей сохраняйте карту без 3-D Secure, например 5555 5555 5555 4444.");
   if (payment) {
     state.chargePaymentId = payment.id;
     saveState(state);

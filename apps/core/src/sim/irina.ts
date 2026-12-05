@@ -91,7 +91,7 @@ export async function prepareFixtures(seller: SellerRow, courseId: string): Prom
     const stepId = newStepId();
     const args: Record<string, unknown> = {
       amount: { value: "100.00", currency: "RUB" },
-      description: `Flexcourse демо: подготовка карты ${kind === "pm_ok" ? "*4477" : "*4642"}`,
+      description: `Flexcourse демо: подготовка карты ${kind === "pm_ok" ? "*4444" : "*4642"}`,
       save_payment_method: "required",
       ...(seller.mcpCapabilities?.receipt
         ? { receipt: buildReceipt({ phone: DEMO_PHONE, taxSystemCode: seller.taxSystemCode, vatCode: 1, paymentSubject: "service", paymentMode: "full_payment", items: [{ description: "Подготовка демо-стенда Flexcourse", amountKop: 10_000 }] }) }
