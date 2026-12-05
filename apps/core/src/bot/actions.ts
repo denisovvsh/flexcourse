@@ -8,7 +8,7 @@ import { normalizePhone } from "../mcp/payments.js";
 import { logStep, newStepId } from "../mcplog.js";
 import type { SellerRow } from "../sellers.js";
 import { askContact, codeTurn, eventTurn } from "../agent/loop.js";
-import { buyOffers, gateCreatePayment, gateCreateRefund, nextPayableItem, proposeDefaultPlan } from "../agent/gate.js";
+import { buyOffers, consentFirstNote, gateCreatePayment, gateCreateRefund, nextPayableItem, proposeDefaultPlan } from "../agent/gate.js";
 import { lessonsKeyboard, markLessonOpened, openedLessons } from "../domain/access.js";
 import { activatePlan } from "../domain/plans.js";
 import {
@@ -175,7 +175,7 @@ export async function offerDefaultPlan(seller: SellerRow, client: ClientRow, cou
       "Это график по умолчанию. Даты следующих платежей можно поменять под себя: напишите, когда удобно. Курс проходите в своём темпе и платите частями, хоть по одному уроку.",
       ...(offer.freeLessons.length ? ["", `Бесплатно, без оплаты: ${offer.freeLessons.join("; ")}.`] : []),
       "",
-      `Если подходит, нажмите «${offer.label}».`,
+      consentFirstNote(offer.label, offer.lessonKop),
     ].join("\n");
   });
 }

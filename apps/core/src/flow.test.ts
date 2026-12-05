@@ -285,6 +285,7 @@ describe("график по умолчанию и оплата по урокам
     const offer = lastSent()!;
     expect(String(offer.payload.text)).toMatch(/Даты следующих платежей можно поменять/);
     expect(String(offer.payload.text)).toMatch(/хоть по одному уроку/);
+    expect(String(offer.payload.text)).toMatch(/Чтобы начать, нажмите «Согласен[^»]*» — это общий график\. После этого можно платить и по одному уроку \(урок — 3 000 ₽\)/);
     expect(JSON.stringify(offer.payload.reply_markup)).toContain(`consent:${draft.id}`);
   });
 

@@ -78,6 +78,7 @@ export async function stateCard(seller: SellerRow, bundle: CourseBundle, enrollm
     lessons: {
       open_by_payment: access.coveredLessons.length,
       free_available: freeTitles,
+      ...(access.nextLessons[0] ? { next_lesson_price: formatRub(access.nextLessons[0].priceKop) } : {}),
       buy_now: offers.map((offer) => ({ what: lessonsLabel(offer.lessons), amount: formatRub(offer.amountKop), amount_value: (offer.amountKop / 100).toFixed(2) })),
     },
     pay_ahead: ahead.map((offer) => ({ what: `${modulesLabel(offer.modules)} целиком`, amount: formatRub(offer.amountKop), amount_value: (offer.amountKop / 100).toFixed(2) })),

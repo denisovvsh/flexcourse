@@ -322,7 +322,7 @@ export async function proposeDraft(ctx: TurnContext, draft: PlanRow): Promise<st
 }
 
 export type DefaultOffer =
-  | { ok: true; label: string; items: PlanItem[]; totalKop: number; partNote: string | null; freeLessons: string[] }
+  | { ok: true; label: string; items: PlanItem[]; totalKop: number; partNote: string | null; freeLessons: string[]; lessonKop: number | null }
   | { ok: false; reason: string; violations?: string[] };
 
 /** График по умолчанию: даты составляет код по правилам курса, проверяет их и показывает кнопку согласия. */
@@ -347,7 +347,12 @@ export async function proposeDefaultPlan(ctx: TurnContext): Promise<DefaultOffer
   if (!result.withinPolicy) return { ok: false, reason: "график по умолчанию не прошёл правила курса, предложи даты через validate_plan", violations };
   const label = await proposeDraft(ctx, draft);
   const freeLessons = ctx.bundle.lessons.filter((lesson) => access.freeLessons.includes(lesson.position)).map((lesson) => `Урок ${lesson.position}. ${lesson.title}`);
-  return { ok: true, label, items: result.normalized, totalKop: result.totalKop, partNote: partNote(access), freeLessons };
+  return { ok: true, label, items: result.normalized, totalKop: result.totalKop, partNote: partNote(access), freeLessons, lessonKop: access.nextLessons[0]?.priceKop ?? null };
+}
+
+/** Порядок для клиента: сначала согласие с общим графиком, потом оплата по урокам. Говорится сразу, вместе с графиком. */
+export function consentFirstNote(label: string, lessonKop: number | null): string {
+  return `Чтобы начать, нажмите «${label}» — это общий график. После этого можно платить и по одному уроку${lessonKop ? ` (урок — ${formatRub(lessonKop)})` : ""}: каждый оплаченный урок уменьшает плановый платёж за модуль.`;
 }
 
 export async function runTool(ctx: TurnContext, name: string, rawArgs: string): Promise<string> {
@@ -392,7 +397,8 @@ export async function runTool(ctx: TurnContext, name: string, rawArgs: string): 
       const validation = draft.validation as { withinPolicy?: boolean };
       if (!validation.withinPolicy) return json({ ok: false, reason: "график вне правил: предложи другие даты или request_owner_approval" });
       const label = await proposeDraft(ctx, draft);
-      return json({ ok: true, note: `Кнопка «${label}» появится под твоим сообщением. Перечисли даты и суммы из validate_plan и попроси нажать кнопку.` });
+      const order = draft.kind === "revision" ? "" : " Сразу скажи порядок: сначала кнопка — это общий график, после неё можно платить по урокам (lessons.next_lesson_price).";
+      return json({ ok: true, note: `Кнопка «${label}» появится под твоим сообщением. Перечисли даты и суммы из validate_plan и попроси нажать кнопку.${order}` });
     }
     case "default_plan": {
       const offer = await proposeDefaultPlan(ctx);
@@ -403,7 +409,8 @@ export async function runTool(ctx: TurnContext, name: string, rawArgs: string): 
         total: formatRub(offer.totalKop),
         ...(offer.partNote ? { credit: offer.partNote } : {}),
         free_lessons: offer.freeLessons,
-        note: `Кнопка «${offer.label}» появится под сообщением. Перечисли даты и суммы и скажи: даты следующих платежей можно поменять под себя, проходить курс в своём темпе и платить частями, хоть по одному уроку.`,
+        ...(offer.lessonKop ? { lesson_price: formatRub(offer.lessonKop) } : {}),
+        note: `Кнопка «${offer.label}» появится под сообщением. Перечисли даты и суммы и скажи: даты следующих платежей можно поменять под себя, проходить курс в своём темпе и платить частями, хоть по одному уроку. Сразу скажи порядок: сначала кнопка — это общий график, после неё можно платить по урокам (lesson_price).`,
       });
     }
     case "request_owner_approval": {
