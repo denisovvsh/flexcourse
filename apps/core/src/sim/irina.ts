@@ -166,7 +166,7 @@ export async function startRun(seller: SellerRow, courseId: string, speed?: numb
   await setSellerClock(seller.id, clock);
   const freshSeller = (await getSeller(seller.id))!;
   await conversationOf(client);
-  await setConversationState(client.id, { courseId, awaiting: null, refundQuote: null });
+  await setConversationState(client, { courseId, awaiting: null, refundQuote: null });
   await db.update(conversations).set({ handoff: false }).where(eq(conversations.clientId, client.id));
   const enrollment = await ensureEnrollment(freshSeller, client, bundle.course);
   if (auto) await db.update(enrollments).set({ chargeMode: "auto", paymentMethodId: fixtures!.pmOk }).where(eq(enrollments.id, enrollment.id));

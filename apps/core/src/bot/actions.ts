@@ -1,11 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { clients, consents, conversations, enrollments, plans } from "@flexcourse/db";
-import { formatRub, lessonsLabel } from "@flexcourse/shared";
+import { formatRub, kopToValue, lessonsLabel } from "@flexcourse/shared";
 import { formatDay } from "../clock.js";
 import { encrypt } from "../crypto.js";
 import { db } from "../db.js";
 import { normalizePhone } from "../mcp/payments.js";
-import { newStepId } from "../mcplog.js";
+import { logStep, newStepId } from "../mcplog.js";
 import type { SellerRow } from "../sellers.js";
 import { askContact, codeTurn, eventTurn } from "../agent/loop.js";
 import { buyOffers, gateCreatePayment, gateCreateRefund, nextPayableItem, proposeDefaultPlan } from "../agent/gate.js";
@@ -24,7 +24,7 @@ import {
   type ClientRow,
   type LessonRow,
 } from "../domain/context.js";
-import { clientPhone } from "../domain/payments.js";
+import { clientPhone, logContext } from "../domain/payments.js";
 import { InlineKeyboard, sendCover, sendToClient } from "./send.js";
 
 async function planForClient(planId: string, client: ClientRow) {
@@ -41,11 +41,24 @@ async function startFirstPayment(seller: SellerRow, client: ClientRow, courseId:
     courseId,
     event:
       "Клиент нажал кнопку согласия с графиком и оставил контакт для чека. Если в разговоре договорились начать с отдельных уроков, вызови create_payment на сумму из lessons.buy_now, иначе — на сумму первого платежа графика (next_payment.amount_value). Коротко скажи, за что ссылка и на какую сумму.",
+    ensure: {
+      check: (ctx) => Boolean(ctx.ui.paymentStarted || ctx.ui.linkPaymentId),
+      onMiss: (ctx) =>
+        logStep(logContext({ ...ctx, stepId: newStepId(), refStepId: ctx.refStepId }), {
+          phase: "code_decision",
+          actor: "code",
+          tool: "create_payment",
+          status: "fallback",
+          summary: "модель ответила без create_payment: её ответ не отправлен, ссылку выставляет код",
+        }),
+    },
     fallback: async (ctx) => {
       const item = await nextPayableItem(ctx.enrollment);
       if (!item) return null;
-      const result = await gateCreatePayment(ctx, { amount: { value: (item.amountKop / 100).toFixed(2), currency: "RUB" } }, "code");
-      return result.ok ? `Ссылка на оплату ${formatRub(item.amountKop)} ниже.` : "Не получилось создать ссылку на оплату, школа уже видит это и ответит здесь.";
+      const result = await gateCreatePayment(ctx, { amount: { value: kopToValue(dueKop(item)), currency: "RUB" } }, "code");
+      if (ctx.ui.linkPaymentId) return `Ссылка на оплату ${String(result.amount)} ниже.`;
+      if (result.ok) return `Платёж ${String(result.amount)} создан, чек придёт сюда.`;
+      return "Не получилось создать ссылку на оплату, школа уже видит это и ответит здесь.";
     },
   });
 }
@@ -77,7 +90,11 @@ export async function onContact(seller: SellerRow, client: ClientRow, phoneRaw: 
   const conversation = await conversationOf(client);
   await db.update(conversations).set({ state: { ...conversation.state, awaiting: null } }).where(eq(conversations.clientId, client.id));
   await sendToClient(seller, client, "Телефон для чека сохранён.", { keyboard: { remove_keyboard: true } });
-  const courseId = conversation.state.courseId;
+  const waiting = await db.query.enrollments.findFirst({
+    where: and(eq(enrollments.clientId, client.id), eq(enrollments.status, "awaiting_first_payment"), isNotNull(enrollments.consentStepId)),
+    orderBy: desc(enrollments.updatedAt),
+  });
+  const courseId = conversation.state.courseId ?? waiting?.courseId;
   if (!courseId) return;
   const enrollment = await activeEnrollment(client.id, courseId);
   if (enrollment?.status === "awaiting_first_payment" && enrollment.consentStepId) {

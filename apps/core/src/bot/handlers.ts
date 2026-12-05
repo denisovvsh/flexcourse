@@ -30,7 +30,7 @@ async function sellerCourses(sellerId: string) {
 async function introduceCourse(seller: SellerRow, client: ClientRow, courseId: string, options: { cover?: boolean } = {}): Promise<void> {
   const course = await db.query.courses.findFirst({ where: eq(courses.id, courseId) });
   if (!course) return;
-  await setConversationState(client.id, { courseId });
+  await setConversationState(client, { courseId });
   await offerDefaultPlan(seller, client, courseId, options);
 }
 
@@ -39,7 +39,7 @@ async function selectedCourse(seller: SellerRow, client: ClientRow): Promise<str
   if (conversation.state.courseId) return conversation.state.courseId;
   const list = await sellerCourses(seller.id);
   if (list.length === 1) {
-    await setConversationState(client.id, { courseId: list[0]!.id });
+    await setConversationState(client, { courseId: list[0]!.id });
     return list[0]!.id;
   }
   return null;
@@ -187,7 +187,7 @@ export function setupHandlers(bot: Bot, sellerId: string, dedupe: boolean): void
     }
     const list = await sellerCourses(sellerId);
     if (list.length === 1) return introduceCourse(found.seller, found.client, list[0]!.id);
-    await setConversationState(found.client.id, { courseId: undefined });
+    await setConversationState(found.client, { courseId: undefined });
     return offerCourses(found.seller, found.client);
   });
 

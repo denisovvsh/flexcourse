@@ -201,9 +201,18 @@ export async function codeTurn(input: TurnInput, run: (ctx: TurnContext) => Prom
   });
 }
 
-/** Ход по событию: кнопка клиента, отказ банка, напоминание. Модель пишет первой. */
+/**
+ * Ход по событию: кнопка клиента, отказ банка, напоминание. Модель пишет первой.
+ * ensure — проверка результата хода моделью. Не прошла (например, модель написала «направляю ссылку», не вызвав
+ * create_payment) — ответ модели не отправляется, вместо него работает fallback кода.
+ */
 export async function eventTurn(
-  input: TurnInput & { event: string; keyboard?: InlineKeyboard; fallback?: (ctx: TurnContext) => Promise<string | null> },
+  input: TurnInput & {
+    event: string;
+    keyboard?: InlineKeyboard;
+    fallback?: (ctx: TurnContext) => Promise<string | null>;
+    ensure?: { check: (ctx: TurnContext) => boolean; onMiss: (ctx: TurnContext) => Promise<void> };
+  },
 ): Promise<TurnOutcome> {
   return withAdvisoryLock(`client:${input.client.id}`, async () => {
     const ctx = await buildContext(input);
@@ -216,10 +225,11 @@ export async function eventTurn(
       piiState = backlog.state;
       await savePiiState(input.client.id, piiState);
       const reply = await modelLoop(ctx, key, piiState, { role: "system", content: `Событие: ${input.event}` });
-      if (reply.ok) {
+      if (reply.ok && (!input.ensure || input.ensure.check(ctx))) {
         await deliver(ctx, reply.text!, reply.tagged!);
         return { ok: true, ui: ctx.ui };
       }
+      if (reply.ok) await input.ensure!.onMiss(ctx);
     }
     const text = input.fallback ? await input.fallback(ctx) : null;
     if (text) await deliver(ctx, text, null);

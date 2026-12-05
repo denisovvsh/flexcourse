@@ -60,12 +60,12 @@ export async function conversationOf(client: ClientRow) {
   return row ?? (await db.query.conversations.findFirst({ where: eq(conversations.clientId, client.id) }))!;
 }
 
-export async function setConversationState(clientId: string, patch: Partial<ConversationState>): Promise<void> {
-  const current = await db.query.conversations.findFirst({ where: eq(conversations.clientId, clientId) });
+export async function setConversationState(client: ClientRow, patch: Partial<ConversationState>): Promise<void> {
+  const current = await conversationOf(client);
   await db
     .update(conversations)
-    .set({ state: { ...(current?.state ?? {}), ...patch }, updatedAt: new Date() })
-    .where(eq(conversations.clientId, clientId));
+    .set({ state: { ...current.state, ...patch }, updatedAt: new Date() })
+    .where(eq(conversations.clientId, client.id));
 }
 
 const CLOSED = ["refunded", "cancelled", "completed"];

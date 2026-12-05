@@ -288,6 +288,23 @@ describe("график по умолчанию и оплата по урокам
     expect(JSON.stringify(offer.payload.reply_markup)).toContain(`consent:${draft.id}`);
   });
 
+  it("после согласия и телефона модель пишет «направляю ссылку» без create_payment: ссылку выставляет код", async () => {
+    const { seller, course, fake } = await makeSeller();
+    await hook(seller.id, privateText(IRINA, "/start"));
+    expect((await db.query.conversations.findFirst())!.state.courseId).toBe(course.id);
+    const draft = (await db.query.plans.findFirst({ where: eq(plans.status, "pending_client") }))!;
+    await hook(seller.id, callback(IRINA, `consent:${draft.id}`));
+    llm.queue.push({ content: "Направляю ссылку на оплату первого модуля курса на сумму 9 000 ₽." });
+    await hook(seller.id, contact(IRINA, "+7 900 000-00-00"));
+    expect(fake!.calls.filter((call) => call.name === "create_payment")).toHaveLength(1);
+    const link = lastSent()!;
+    expect(link.payload.text).toBe("Ссылка на оплату 9 000 ₽ ниже.");
+    expect(JSON.stringify(link.payload.reply_markup ?? {})).toContain("yoomoney.ru");
+    expect(sent().some((call) => String(call.payload.text).startsWith("Направляю ссылку"))).toBe(false);
+    const miss = await db.query.mcpLog.findFirst({ where: and(eq(mcpLog.phase, "code_decision"), eq(mcpLog.status, "fallback")) });
+    expect(miss?.summary).toMatch(/без create_payment/);
+  });
+
   it("купить один урок: Страж пропускает цену урока, урок открывается, плановый платёж за модуль становится 6 000", async () => {
     const { ctx, fake, seller, client, course } = await activeEnrollment();
     const { onLesson } = await import("./bot/actions.js");

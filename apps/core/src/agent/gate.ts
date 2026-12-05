@@ -44,6 +44,7 @@ export type TurnUi = {
   requestContact: boolean;
   handoff: boolean;
   linkPaymentId?: string;
+  paymentStarted?: boolean;
 };
 
 export type TurnContext = {
@@ -163,6 +164,7 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
     return { ok: false, code: result.code, reason: result.reason };
   }
   if (kind === "first" && !enrollment.consentStepId) await db.update(enrollments).set({ consentStepId: stepId }).where(eq(enrollments.id, enrollment.id));
+  ctx.ui.paymentStarted = true;
   if (result.confirmationUrl) {
     ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(amountKop)}`, result.confirmationUrl);
     ctx.ui.linkPaymentId = result.payment.id;
