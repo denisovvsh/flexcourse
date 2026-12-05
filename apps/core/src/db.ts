@@ -6,6 +6,12 @@ const created = createDb(config.DATABASE_URL);
 export const db: Db = created.db;
 export const pool = created.pool;
 
+export function isUniqueViolation(error: unknown): boolean {
+  const own = (error as { code?: string } | null)?.code;
+  const cause = (error as { cause?: { code?: string } } | null)?.cause?.code;
+  return own === "23505" || cause === "23505";
+}
+
 export async function withAdvisoryLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {

@@ -3,7 +3,7 @@ import { clients, enrollments, events, payments, plans, receipts, rescueCases, s
 import { formatRub, kopToValue } from "@flexcourse/shared";
 import { nowFor } from "../clock.js";
 import { decryptOrNull } from "../crypto.js";
-import { db } from "../db.js";
+import { db, isUniqueViolation } from "../db.js";
 import { buildReceipt, findPaymentByKey, makeOurKey, parsePayment, paymentDescription, type ParsedPayment } from "../mcp/payments.js";
 import { logStep, type LogContext } from "../mcplog.js";
 import { getSeller, mcpFor, type SellerRow } from "../sellers.js";
@@ -84,7 +84,7 @@ export async function executePayment(ctx: ExecContext, item: ItemRow, kind: Paym
       })
       .returning()) as [PaymentRow];
   } catch (error) {
-    if ((error as { code?: string }).code === "23505") return { ok: false, code: "DUPLICATE", reason: "на этот платёж графика уже есть активный платёж" };
+    if (isUniqueViolation(error)) return { ok: false, code: "DUPLICATE", reason: "на этот платёж графика уже есть активный платёж" };
     throw error;
   }
 

@@ -106,7 +106,12 @@ export async function gateCreatePayment(ctx: TurnContext, args: Record<string, u
     summary: `сумма равна платежу ${item!.seq} графика (${formatRub(item!.amountKop)}), активного платежа нет; код добавит чек и ключ`,
   });
   const result = await executePayment({ ...ctx, actor, stepId, refStepId: ctx.refStepId }, item!, kind);
-  if (!result.ok) return { ok: false, code: result.code, reason: result.reason };
+  if (!result.ok) {
+    if (result.code !== "MCP_ERROR") {
+      await logStep(log, { phase: "code_decision", actor: "code", tool: "create_payment", status: "rejected", summary: `до MCP не дошло: ${result.reason}` });
+    }
+    return { ok: false, code: result.code, reason: result.reason };
+  }
   if (kind === "first" && !enrollment.consentStepId) await db.update(enrollments).set({ consentStepId: stepId }).where(eq(enrollments.id, enrollment.id));
   if (result.confirmationUrl) ctx.ui.keyboard = new InlineKeyboard().url(`Оплатить ${formatRub(item!.amountKop)}`, result.confirmationUrl);
   return {

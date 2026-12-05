@@ -4,12 +4,16 @@
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @flexcourse/core dev",
+    "dev:worker": "pnpm --filter @flexcourse/core dev:worker",
     "dev:admin": "pnpm --filter @flexcourse/admin dev",
-    "build": "pnpm -r --if-present build",
+    "build": "pnpm --filter @flexcourse/admin build",
+    "typecheck": "pnpm --filter @flexcourse/shared exec tsc -p . && pnpm --filter @flexcourse/core typecheck",
     "test": "pnpm --filter @flexcourse/shared test && pnpm --filter @flexcourse/core test",
     "db:migrate": "pnpm --filter @flexcourse/core migrate",
+    "db:generate": "pnpm --filter @flexcourse/db generate",
     "db:seed": "pnpm --filter @flexcourse/core seed",
     "mcp:check": "pnpm --filter @flexcourse/core mcp:check",
+    "onboarding:check": "pnpm --filter @flexcourse/core onboarding:check",
     "account:create": "pnpm --filter @flexcourse/core account:create"
   },
   "engines": {

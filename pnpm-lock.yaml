@@ -48,6 +48,9 @@ importers:
       pino:
         specifier: ^9.14.0
         version: 9.14.0
+      tsx:
+        specifier: ^4.19.2
+        version: 4.23.15
       zod:
         specifier: ^3.25.76
         version: 3.25.76
@@ -61,9 +64,6 @@ importers:
       '@types/pg':
         specifier: ^8.11.10
         version: 8.23.1
-      tsx:
-        specifier: ^4.19.2
-        version: 4.23.15
       typescript:
         specifier: ^5.6.3
         version: 5.9.3
