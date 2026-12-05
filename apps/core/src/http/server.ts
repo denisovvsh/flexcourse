@@ -11,6 +11,7 @@ import { approvalRoutes } from "./routes/approvals.js";
 import { clientRoutes } from "./routes/clients.js";
 import { courseRoutes } from "./routes/courses.js";
 import { demoRoutes } from "./routes/demo.js";
+import { metricsRoutes } from "./routes/metrics.js";
 import { sellerRoutes } from "./routes/sellers.js";
 import { telegramRoutes } from "./routes/telegram.js";
 
@@ -60,6 +61,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   await app.register(clientRoutes);
   await app.register(approvalRoutes);
   await app.register(demoRoutes);
+  await app.register(metricsRoutes);
   await app.register(telegramRoutes);
   return app;
 }

@@ -13,7 +13,8 @@
     "onboarding:check": "tsx src/onboarding-check.ts",
     "account:create": "tsx src/account-create.ts",
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "metrics:sim": "tsx src/metrics-sim.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

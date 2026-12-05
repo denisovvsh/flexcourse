@@ -1,19 +1,33 @@
-# MCP ЮKassa для Flexcourse
+# MCP ЮKassa во Flexcourse
 
-Проверено 5.12.2026.
+Сервер хакатона: `https://mcp.yookassa.ru/hackathon`, транспорт Streamable HTTP, JSON-RPC 2.0, заголовок `Authorization: Bearer <MCP-токен магазина>`. Клиент — `@modelcontextprotocol/sdk` (`StreamableHTTPClientTransport`): он делает `initialize`, держит `Mcp-Session-Id`, разбирает ответы в JSON и SSE. Код: `apps/core/src/mcp/client.ts`. Прямой API ЮKassa и секретный ключ магазина не используются.
 
-Живой `GET https://pii-guard.simbyos.ru/health` вернул `status: ok`, `ner_enabled: true`.
+## Как проверить магазин (этап 0)
 
-Токена тестового магазина в окружении нет, поэтому `tools/list` на `https://mcp.yookassa.ru/hackathon` в этом прогоне не вызывался. Набор ниже взят из `doc-sources/documentation.html` (документ бота хакатона). Как только токен появится в `.env` как `MCP_TOKEN`, команда `pnpm mcp:check` запишет фактическую схему.
+```bash
+# в .env: SEED_MCP_TOKEN=<MCP-токен тестового магазина>
+pnpm mcp:check                       # tools/list → docs/mcp-tools.json, возможности create_payment
+pnpm mcp:check -- --pay              # платёж 100 ₽ с чеком и save_payment_method=required, ссылку оплатить картой
+pnpm mcp:check -- --charge           # повторное списание 100 ₽ по сохранённому payment_method_id
+pnpm mcp:check -- --refund --receipts  # возврат 10 ₽ с чеком и список чеков
+```
 
-По документу хакатона на тестовом сервере доступны параметры, которых нет у боевого MCP:
+Карты тестового магазина: 5555 5555 5555 4477 (3-D Secure) и 5555 5555 5555 4444 (без 3-D Secure) для успешной оплаты; 5555 5555 5555 4642 — способ сохраняется, а повторное списание отклоняется; 5555 5555 5555 4600 — отказ на странице оплаты.
 
-- `create_payment`: `receipt`, `save_payment_method` (`required` | `optional` | `none`), `payment_method_id`
-- `get_payment`, `get_payments_list`: в ответе `payment_method_id`, если карта сохранена
-- `create_refund` с `receipt`
-- `get_receipts`
-- `create_invoice` и `get_invoice` с чеком, без сохранения карты
+## Режим списаний выбирает код
 
-Расписание списаний MCP не строит. Если пробный вызов не примет `save_payment_method` или `payment_method_id`, Flexcourse переключает продавца в режим ссылки: каждый модуль оплачивается через `confirmation_url`, разговор и доступ те же.
+При сохранении токена продавца кабинет вызывает `tools/list` (`apps/core/src/sellers.ts`, `checkMcp`). Если в схеме `create_payment` есть `save_payment_method` и `payment_method_id`, продавец получает режим `auto`: первый платёж сохраняет карту, дальше worker списывает по графику. Если параметров нет — режим `link`: на каждую дату бот присылает ссылку на оплату, разговор, график и доступ те же. Чек (`receipt`) передаётся, если он есть в схеме. Фразу питча правим по итогу `docs/mcp-tools.json`.
 
-Прямой API магазина не используем.
+## Какие инструменты видит модель
+
+Модель получает схемы из `tools/list` магазина с теми же именами: `create_payment`, `get_payment`, `create_refund`, `get_receipts`. Поля, которые заполняет код, из схемы убраны: `receipt` (контакт клиента вводится кнопкой Telegram мимо модели), `payment_method_id`, `save_payment_method`, `payment_id` для возврата. `get_payments_list` модели не отдаётся: в нём платежи других клиентов магазина; его использует код для сверки.
+
+## Что делает Страж перед вызовом
+
+- `create_payment`: сумма равна ближайшему платежу принятого графика, есть согласие клиента и контакт для чека, на пункт графика нет активного платежа (частичный уникальный индекс `payments_active_uq`, строка резервируется до вызова MCP).
+- `create_refund`: свежий расчёт `refund_quote`, клиент подтвердил заявку кнопкой, сумма равна расчёту. Вызов ждёт кнопки владельца; после неё код делит сумму по платежам и вызывает `create_refund` с чеком на каждую часть.
+- Каждый денежный шаг пишет три строки в `mcp_log`: запрос модели, решение кода, ответ MCP — с общим `step_id`. Списание планировщика ссылается на шаг согласия клиента (`ref_step_id`).
+
+## Идемпотентность и сбои
+
+Ключа идемпотентности в MCP нет, поэтому наш ключ `GR-<запись>-<платёж>-<попытка>-<хвост>` пишется в конец `description`. Таймаут ответа даёт статус `unknown`: worker ищет платёж через `get_payments_list` по ключу и сумме, новый платёж до этого не создаётся. Статусы опрашиваются `get_payment` (15 с первые 5 минут, затем раз в минуту до 2 часов): push-уведомлений через MCP нет.

@@ -14,7 +14,8 @@
     "db:seed": "pnpm --filter @flexcourse/core seed",
     "mcp:check": "pnpm --filter @flexcourse/core mcp:check",
     "onboarding:check": "pnpm --filter @flexcourse/core onboarding:check",
-    "account:create": "pnpm --filter @flexcourse/core account:create"
+    "account:create": "pnpm --filter @flexcourse/core account:create",
+    "metrics:sim": "pnpm --filter @flexcourse/core metrics:sim"
   },
   "engines": {
     "node": ">=22"
